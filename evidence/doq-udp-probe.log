@@ -1,0 +1,4 @@
+target dns.adguard-dns.com:853 -> 94.140.15.15 (family 2)
+sending 1200-byte QUIC long-header datagram, version 0x0a0a0a0a (unsupported)
+RESULT: got 35 bytes from 94.140.15.15:853
+Version Negotiation packet, offered versions: ['00000001', '2aca2a6a', '6b3343cf']

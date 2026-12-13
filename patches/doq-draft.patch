@@ -1,0 +1,1429 @@
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -16784,6 +16784,26 @@
+   value: "https://mozilla.cloudflare-dns.com/dns-query"
+   mirror: never
+ 
++# Use DNS over QUIC (DoQ, RFC 9250) for TRR instead of DoH. The DoQ server is
++# network.trr.quic.uri; network.trr.mode still controls whether TRR is used.
++- name: network.trr.quic.enabled
++  type: RelaxedAtomicBool
++  value: false
++  mirror: always
++
++# DoQ server URI. RFC 9250 assigns UDP port 853 to DoQ; when the URI has no
++# port, 853 is used.
++- name: network.trr.quic.uri
++  type: String
++  value: "quic://dns.adguard-dns.com"
++  mirror: never
++
++# Idle timeout (seconds) of the QUIC connection used for DoQ.
++- name: network.trr.quic.idle_timeout
++  type: RelaxedAtomicUint32
++  value: 30
++  mirror: always
++
+ # If true, retry TRR for recoverable errors once.
+ - name: network.trr.retry_on_recoverable_errors
+   type: RelaxedAtomicBool
+--- a/netwerk/dns/DoQFraming.cpp
++++ b/netwerk/dns/DoQFraming.cpp
+@@ -0,0 +1,51 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "DoQFraming.h"
++
++namespace mozilla::net::doq {
++
++bool AppendMessage(uint8_t* aOut, size_t aOutCapacity, const uint8_t* aMessage,
++                   size_t aMessageLength, size_t* aWritten) {
++  if (!aOut || !aMessage || !aWritten || aMessageLength == 0 ||
++      aMessageLength > kMaxMessageSize ||
++      aOutCapacity < kLengthPrefixSize + aMessageLength) {
++    return false;
++  }
++
++  aOut[0] = static_cast<uint8_t>(aMessageLength >> 8);
++  aOut[1] = static_cast<uint8_t>(aMessageLength & 0xff);
++  // memcpy is fine here: the query buffer and the stream buffer never
++  // overlap, and a zero-length message was rejected above.
++  for (size_t i = 0; i < aMessageLength; ++i) {
++    aOut[kLengthPrefixSize + i] = aMessage[i];
++  }
++  *aWritten = kLengthPrefixSize + aMessageLength;
++  return true;
++}
++
++ExtractResult ExtractMessage(const uint8_t* aBuffer, size_t aLength,
++                             const uint8_t** aMessage, size_t* aMessageLength,
++                             size_t* aConsumed) {
++  if (!aBuffer || !aMessage || !aMessageLength || !aConsumed) {
++    return ExtractResult::NeedMoreData;
++  }
++
++  if (aLength < kLengthPrefixSize) {
++    return ExtractResult::NeedMoreData;
++  }
++
++  const size_t declared =
++      (static_cast<size_t>(aBuffer[0]) << 8) | aBuffer[1];
++  if (aLength < kLengthPrefixSize + declared) {
++    return ExtractResult::NeedMoreData;
++  }
++
++  *aMessage = aBuffer + kLengthPrefixSize;
++  *aMessageLength = declared;
++  *aConsumed = kLengthPrefixSize + declared;
++  return ExtractResult::Complete;
++}
++
++}  // namespace mozilla::net::doq
+--- a/netwerk/dns/DoQFraming.h
++++ b/netwerk/dns/DoQFraming.h
+@@ -0,0 +1,45 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_net_DoQFraming_h
++#define mozilla_net_DoQFraming_h
++
++#include <cstddef>
++#include <cstdint>
++
++namespace mozilla::net::doq {
++
++// RFC 9250, Section 4.2: every DNS message on a DoQ stream is encoded as a
++// 2-octet length field followed by the message, exactly like DNS over TCP
++// (RFC 1035, Section 4.2.2). The maximum message size is 65535 (Section 4.6).
++constexpr size_t kLengthPrefixSize = 2;
++constexpr size_t kMaxMessageSize = 65535;
++
++// Appends the 2-octet length prefix and `aMessage` to `aOut`.
++// `aOutCapacity` is the total capacity of `aOut`; `aWritten` receives the
++// number of bytes used. Returns false if the buffer is too small or the
++// message does not fit in the 2-octet length field.
++bool AppendMessage(uint8_t* aOut, size_t aOutCapacity, const uint8_t* aMessage,
++                   size_t aMessageLength, size_t* aWritten);
++
++enum class ExtractResult {
++  // One complete message was extracted.
++  Complete,
++  // The buffer holds a valid prefix but not the whole message yet. If the
++  // stream has already been closed by the peer (FIN), this is a protocol
++  // error and the connection must be aborted with DOQ_PROTOCOL_ERROR
++  // (RFC 9250, Section 4.3.3).
++  NeedMoreData,
++};
++
++// Extracts one length-prefixed message from `aBuffer`.
++// On `Complete`, `aMessage`/`aMessageLength` point into `aBuffer` and
++// `aConsumed` is the number of bytes to drop from the front.
++ExtractResult ExtractMessage(const uint8_t* aBuffer, size_t aLength,
++                             const uint8_t** aMessage, size_t* aMessageLength,
++                             size_t* aConsumed);
++
++}  // namespace mozilla::net::doq
++
++#endif  // mozilla_net_DoQFraming_h
+--- a/netwerk/dns/DoQTransaction.cpp
++++ b/netwerk/dns/DoQTransaction.cpp
+@@ -0,0 +1,352 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "DoQTransaction.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <utility>
++
++#include "DoQFraming.h"
++#include "TRR.h"
++#include "mozilla/OriginAttributes.h"
++#include "mozilla/StaticPrefs_network.h"
++#include "nsIDNSRecord.h"
++#include "nsIDNSService.h"
++#include "nsINetAddr.h"
++#include "nsNetCID.h"
++#include "nsServiceManagerUtils.h"
++#include "sslerr.h"
++// DNSLogging.h must come last: it redefines LOG.
++#include "DNSLogging.h"
++
++namespace mozilla::net {
++
++// DoQ application error codes (RFC 9250, Section 4.3).
++static constexpr uint64_t DOQ_NO_ERROR = 0x0;
++static constexpr uint64_t DOQ_REQUEST_CANCELLED = 0x3;
++
++NS_IMPL_ISUPPORTS(DoQTransaction, nsIUDPSocketListener, nsIDNSListener,
++                  nsITimerCallback)
++
++DoQTransaction::DoQTransaction(TRR* aTRR, nsIURI* aURI)
++    : mTRR(aTRR), mURI(aURI) {}
++
++nsresult DoQTransaction::Start(const nsACString& aQuery) {
++  nsresult rv = mURI->GetAsciiHost(mHost);
++  NS_ENSURE_SUCCESS(rv, rv);
++  NS_ENSURE_TRUE(!mHost.IsEmpty(), NS_ERROR_INVALID_ARG);
++
++  int32_t port = -1;
++  rv = mURI->GetPort(&port);
++  NS_ENSURE_SUCCESS(rv, rv);
++  // RFC 9250, Section 4.1.1: UDP port 853 by default.
++  mPort = port > 0 ? static_cast<uint16_t>(port) : 853;
++
++  mQuery.SetLength(aQuery.Length() + doq::kLengthPrefixSize);
++  size_t written = 0;
++  if (!doq::AppendMessage(
++          reinterpret_cast<uint8_t*>(mQuery.BeginWriting()), mQuery.Length(),
++          reinterpret_cast<const uint8_t*>(aQuery.BeginReading()),
++          aQuery.Length(), &written)) {
++    mQuery.Truncate();
++    return NS_ERROR_INVALID_ARG;
++  }
++  mQuery.SetLength(written);
++
++  NetAddr addr;
++  if (NS_SUCCEEDED(addr.InitFromString(mHost, mPort))) {
++    mPeerAddr = addr;
++    return OpenSocket();
++  }
++
++  // The DoQ server name must not be resolved through TRR (chicken-and-egg).
++  nsCOMPtr<nsIDNSService> dns = do_GetService(NS_DNSSERVICE_CONTRACTID, &rv);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  return dns->AsyncResolveNative(
++      mHost, nsIDNSService::RESOLVE_TYPE_DEFAULT,
++      nsIDNSService::RESOLVE_DISABLE_TRR |
++          nsIDNSService::RESOLVE_PRIORITY_MEDIUM,
++      nullptr, this, mTRR ? mTRR->Target() : nullptr, OriginAttributes(),
++      getter_AddRefs(mDNSRequest));
++}
++
++NS_IMETHODIMP
++DoQTransaction::OnLookupComplete(nsICancelable* aRequest, nsIDNSRecord* aRecord,
++                                 nsresult aStatus) {
++  if (aRequest != mDNSRequest) {
++    return NS_OK;
++  }
++  mDNSRequest = nullptr;
++  if (mClosed) {
++    return NS_OK;
++  }
++  if (NS_FAILED(aStatus) || !aRecord) {
++    Complete(aStatus, ""_ns);
++    return NS_OK;
++  }
++
++  nsresult rv = aRecord->GetNextAddr(mPort, &mPeerAddr);
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++    return NS_OK;
++  }
++
++  rv = OpenSocket();
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++  }
++  return NS_OK;
++}
++
++nsresult DoQTransaction::OpenSocket() {
++  nsresult rv;
++  mSocket = do_CreateInstance("@mozilla.org/network/udp-socket;1", &rv);
++  NS_ENSURE_SUCCESS(rv, rv);
++  NS_ENSURE_TRUE(mSocket, NS_ERROR_FAILURE);
++
++  NetAddr local;
++  local.raw.family = mPeerAddr.raw.family;
++  rv = mSocket->InitWithAddress(&local, nullptr, false, 1);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  rv = mSocket->AsyncListen(this);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  nsCOMPtr<nsINetAddr> localAddr;
++  rv = mSocket->GetLocalAddr(getter_AddRefs(localAddr));
++  NS_ENSURE_SUCCESS(rv, rv);
++  NetAddr selfAddr;
++  rv = localAddr->GetNetAddr(&selfAddr);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  RefPtr<NeqoDoQConn> conn;
++  rv = NeqoDoQConn::Create(
++      mHost, selfAddr, mPeerAddr,
++      StaticPrefs::network_trr_quic_idle_timeout(), getter_AddRefs(conn));
++  NS_ENSURE_SUCCESS(rv, rv);
++  mConn = std::move(conn);
++
++  return SendQuery();
++}
++
++nsresult DoQTransaction::SendQuery() {
++  nsresult rv = mConn->SendQuery(mQuery);
++  NS_ENSURE_SUCCESS(rv, rv);
++  return ProcessOutput();
++}
++
++nsresult DoQTransaction::ProcessOutput() {
++  return mConn->ProcessOutputAndSend(this, SendPacket, SetTimerCallback);
++}
++
++// static
++nsresult DoQTransaction::SendPacket(void* aContext, uint16_t aFamily,
++                                    const uint8_t* aAddr, uint16_t aPort,
++                                    uint32_t aFlowInfo, uint32_t aScopeId,
++                                    const uint8_t* aData, uint32_t aLength) {
++  DoQTransaction* self = static_cast<DoQTransaction*>(aContext);
++  if (!self->mSocket || self->mClosed) {
++    return NS_OK;
++  }
++
++  NetAddr addr;
++  nsresult rv = RawBytesToNetAddr(aFamily, aAddr, aPort, aFlowInfo, aScopeId,
++                                  &addr);
++  if (NS_FAILED(rv)) {
++    return NS_OK;
++  }
++
++  uint32_t written = 0;
++  rv = self->mSocket->SendWithAddress(&addr, aData, aLength, &written);
++  if (rv == NS_BASE_STREAM_WOULD_BLOCK) {
++    // neqo buffers the datagram and retries it on the next output.
++    return NS_OK;
++  }
++  return rv;
++}
++
++// static
++void DoQTransaction::SetTimerCallback(void* aContext, uint64_t aTimeoutUs) {
++  static_cast<DoQTransaction*>(aContext)->SetTimer(aTimeoutUs);
++}
++
++void DoQTransaction::SetTimer(uint64_t aTimeoutUs) {
++  if (mTimer) {
++    mTimer->Cancel();
++    mTimer = nullptr;
++  }
++  if (mClosed || aTimeoutUs == UINT64_MAX) {
++    return;
++  }
++  uint64_t ms = std::max<uint64_t>((aTimeoutUs + 999) / 1000, 1);
++  NS_NewTimerWithCallback(
++      getter_AddRefs(mTimer), this,
++      static_cast<uint32_t>(std::min<uint64_t>(ms, UINT32_MAX)),
++      nsITimer::TYPE_ONE_SHOT);
++}
++
++NS_IMETHODIMP
++DoQTransaction::Notify(nsITimer* aTimer) {
++  if (aTimer != mTimer || mClosed) {
++    return NS_OK;
++  }
++  mTimer = nullptr;
++
++  nsresult rv = DrainResponses();
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++    return NS_OK;
++  }
++  rv = ProcessOutput();
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++  }
++  return NS_OK;
++}
++
++NS_IMETHODIMP
++DoQTransaction::OnPacketReceived(nsIUDPSocket* aSocket,
++                                 nsIUDPMessage* aMessage) {
++  if (mClosed || !mConn) {
++    return NS_OK;
++  }
++
++  nsAutoCString data;
++  nsresult rv = aMessage->GetData(data);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  nsCOMPtr<nsINetAddr> fromAddr;
++  rv = aMessage->GetFromAddr(getter_AddRefs(fromAddr));
++  NS_ENSURE_SUCCESS(rv, rv);
++  NetAddr from;
++  rv = fromAddr->GetNetAddr(&from);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  nsTArray<uint8_t> packet;
++  packet.AppendElements(reinterpret_cast<const uint8_t*>(data.BeginReading()),
++                        data.Length());
++
++  rv = mConn->ProcessInput(from, packet);
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++    return NS_OK;
++  }
++
++  rv = DrainResponses();
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++    return NS_OK;
++  }
++
++  rv = ProcessOutput();
++  if (NS_FAILED(rv)) {
++    Complete(rv, ""_ns);
++  }
++  return NS_OK;
++}
++
++NS_IMETHODIMP
++DoQTransaction::OnStopListening(nsIUDPSocket* aSocket, nsresult aStatus) {
++  if (!mClosed && NS_FAILED(aStatus)) {
++    Complete(aStatus, ""_ns);
++  }
++  return NS_OK;
++}
++
++nsresult DoQTransaction::DrainResponses() {
++  for (;;) {
++    uint64_t streamId = mConn->NextResponseStream();
++    if (streamId == UINT64_MAX) {
++      break;
++    }
++
++    bool fin = false;
++    nsTArray<uint8_t> data;
++    nsresult rv = mConn->ReadResponse(streamId, data, &fin);
++    if (rv == NS_BASE_STREAM_WOULD_BLOCK) {
++      break;
++    }
++    NS_ENSURE_SUCCESS(rv, rv);
++
++    mResponse.Append(reinterpret_cast<const char*>(data.Elements()),
++                     data.Length());
++
++    const uint8_t* message = nullptr;
++    size_t messageLength = 0;
++    size_t consumed = 0;
++    auto result = doq::ExtractMessage(
++        reinterpret_cast<const uint8_t*>(mResponse.BeginReading()),
++        mResponse.Length(), &message, &messageLength, &consumed);
++    if (result == doq::ExtractResult::Complete) {
++      nsAutoCString response(reinterpret_cast<const char*>(message),
++                            messageLength);
++      Complete(NS_OK, response);
++      return NS_OK;
++    }
++
++    if (fin) {
++      // FIN before a complete message: protocol error (RFC 9250, 4.3.3).
++      return NS_ERROR_UNEXPECTED;
++    }
++  }
++
++  if (mConn->AuthenticationNeeded()) {
++    // TODO: verify the certificate through QuicSocketControl/NSS instead of
++    // failing unconditionally. Kept explicit so the draft cannot silently
++    // trust any certificate.
++    mConn->Authenticated(SSL_ERROR_BAD_CERTIFICATE);
++    return NS_ERROR_NET_INADEQUATE_SECURITY;
++  }
++
++  if (mConn->IsClosed()) {
++    return NS_ERROR_NET_RESET;
++  }
++  return NS_OK;
++}
++
++void DoQTransaction::Complete(nsresult aStatus, const nsACString& aResponse) {
++  if (mClosed) {
++    return;
++  }
++  mClosed = true;
++
++  RefPtr<DoQTransaction> self(this);
++  RefPtr<TRR> trr = std::move(mTRR);
++  Teardown(NS_SUCCEEDED(aStatus));
++  if (trr) {
++    trr->OnDoQResponse(aStatus, aResponse);
++  }
++}
++
++void DoQTransaction::Close(nsresult aStatus) {
++  if (mClosed) {
++    return;
++  }
++  mClosed = true;
++  mTRR = nullptr;
++  Teardown(false);
++}
++
++void DoQTransaction::Teardown(bool aGraceful) {
++  if (mTimer) {
++    mTimer->Cancel();
++    mTimer = nullptr;
++  }
++  if (mDNSRequest) {
++    mDNSRequest->Cancel(NS_ERROR_ABORT);
++    mDNSRequest = nullptr;
++  }
++  if (mConn) {
++    mConn->Close(aGraceful ? DOQ_NO_ERROR : DOQ_REQUEST_CANCELLED);
++    mConn = nullptr;
++  }
++  if (mSocket) {
++    mSocket->Close();
++    mSocket = nullptr;
++  }
++}
++
++}  // namespace mozilla::net
+--- a/netwerk/dns/DoQTransaction.h
++++ b/netwerk/dns/DoQTransaction.h
+@@ -0,0 +1,79 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_net_DoQTransaction_h
++#define mozilla_net_DoQTransaction_h
++
++#include "DNS.h"
++#include "mozilla/RefPtr.h"
++#include "mozilla/net/NeqoDoQConn.h"
++#include "nsCOMPtr.h"
++#include "nsIDNSListener.h"
++#include "nsITimer.h"
++#include "nsIUDPSocket.h"
++#include "nsString.h"
++
++class nsICancelable;
++class nsIURI;
++
++namespace mozilla::net {
++
++class TRR;
++
++// One DoQ exchange (RFC 9250) over a QUIC connection driven by neqo.
++//
++// Runs entirely on the thread TRR runs on (TRR::Target()): the UDP socket is
++// used with AsyncListen, whose callbacks are delivered on the calling thread,
++// and the QUIC timer is an nsITimer created on that same thread. TRR owns
++// this object; the socket listener and timer hold their own references while
++// the exchange is in flight.
++class DoQTransaction final : public nsIUDPSocketListener,
++                             public nsIDNSListener,
++                             public nsITimerCallback {
++ public:
++  NS_DECL_THREADSAFE_ISUPPORTS
++  NS_DECL_NSIUDPSOCKETLISTENER
++  NS_DECL_NSIDNSLISTENER
++  NS_DECL_NSITIMERCALLBACK
++
++  DoQTransaction(TRR* aTRR, nsIURI* aURI);
++
++  nsresult Start(const nsACString& aQuery);
++  // Abort without notifying TRR (the caller already knows).
++  void Close(nsresult aStatus);
++
++ private:
++  ~DoQTransaction() = default;
++
++  nsresult OpenSocket();
++  nsresult SendQuery();
++  nsresult ProcessOutput();
++  nsresult DrainResponses();
++  void Complete(nsresult aStatus, const nsACString& aResponse);
++  void Teardown(bool aGraceful);
++  void SetTimer(uint64_t aTimeoutUs);
++
++  static nsresult SendPacket(void* aContext, uint16_t aFamily,
++                             const uint8_t* aAddr, uint16_t aPort,
++                             uint32_t aFlowInfo, uint32_t aScopeId,
++                             const uint8_t* aData, uint32_t aLength);
++  static void SetTimerCallback(void* aContext, uint64_t aTimeoutUs);
++
++  RefPtr<TRR> mTRR;
++  nsCOMPtr<nsIURI> mURI;
++  nsCOMPtr<nsIUDPSocket> mSocket;
++  nsCOMPtr<nsICancelable> mDNSRequest;
++  nsCOMPtr<nsITimer> mTimer;
++  RefPtr<NeqoDoQConn> mConn;
++  NetAddr mPeerAddr{};
++  nsCString mHost;
++  uint16_t mPort = 853;
++  nsCString mQuery;     // 2-octet length prefixed DNS query
++  nsCString mResponse;  // accumulated stream bytes
++  bool mClosed = false;
++};
++
++}  // namespace mozilla::net
++
++#endif  // mozilla_net_DoQTransaction_h
+--- a/netwerk/dns/moz.build
++++ b/netwerk/dns/moz.build
+@@ -36,6 +36,7 @@
+     "DNSRequestChild.h",
+     "DNSRequestParent.h",
+     "DNSServiceBase.h",
++    "DoQFraming.h",
+     "HTTPSSVC.h",
+     "IDNBlocklistUtils.h",
+     "TRRService.h",
+@@ -70,6 +71,8 @@
+     "DNSAdditionalInfo.cpp",
+     "DNSListenerProxy.cpp",
+     "DNSPacket.cpp",
++    "DoQFraming.cpp",
++    "DoQTransaction.cpp",
+     "DNSRequestChild.cpp",
+     "DNSRequestParent.cpp",
+     "DNSServiceBase.cpp",
+@@ -123,6 +126,7 @@
+ SOURCE_HEADERS += [
+     "DNSAdditionalInfo.h",
+     "DNSLogging.h",
++    "DoQTransaction.h",
+     "DNSUtils.h",
+     "GetAddrInfo.h",
+     "HostRecordQueue.h",
+--- a/netwerk/dns/TRR.cpp
++++ b/netwerk/dns/TRR.cpp
+@@ -10,6 +10,7 @@
+ #include "DNSUtils.h"
+ #include "ObliviousHttpChannel.h"
+ #include "TRRLoadInfo.h"
++#include "DoQTransaction.h"
+ #include "TRRService.h"
+ #include "TRRServiceChannel.h"
+ #include "mozilla/Base64.h"
+@@ -48,6 +49,8 @@
+ namespace mozilla {
+ namespace net {
+ 
++TRR::~TRR() = default;
++
+ NS_IMPL_ISUPPORTS_INHERITED(TRR, Runnable, nsIStreamListener, nsITimerCallback,
+                             nsIRunnablePriority)
+ 
+@@ -249,6 +252,10 @@
+     return rv;
+   }
+ 
++  if (StaticPrefs::network_trr_quic_enabled() && dnsURI->SchemeIs("quic")) {
++    return SendDoQRequest(body);
++  }
++
+   if (useGet) {
+     /* For GET requests, the outgoing packet needs to be Base64url-encoded and
+        then appended to the end of the URI. */
+@@ -415,6 +422,82 @@
+   return NS_OK;
+ }
+ 
++nsresult TRR::SendDoQRequest(const nsACString& aBody) {
++  nsCOMPtr<nsIURI> dnsURI;
++  nsresult rv = CreateQueryURI(getter_AddRefs(dnsURI));
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  RefPtr<DoQTransaction> transaction = new DoQTransaction(this, dnsURI);
++  rv = transaction->Start(aBody);
++  if (NS_FAILED(rv)) {
++    RecordReason(TRRSkippedReason::TRR_SEND_FAILED);
++    return rv;
++  }
++
++  mDoQTransaction = std::move(transaction);
++  if (mRec) {
++    mRec->mResolverType = ResolverType();
++  }
++
++  NS_NewTimerWithCallback(
++      getter_AddRefs(mTimeout), this,
++      mTimeoutMs ? mTimeoutMs : TRRService::Get()->GetRequestTimeout(),
++      nsITimer::TYPE_ONE_SHOT);
++  return NS_OK;
++}
++
++void TRR::OnDoQResponse(nsresult aStatus, const nsACString& aResponse) {
++  RefPtr<TRR> self(this);
++  mDoQTransaction = nullptr;
++
++  {
++    nsCOMPtr<nsITimer> timer;
++    mTimeout.swap(timer);
++    if (timer) {
++      timer->Cancel();
++    }
++  }
++
++  if (mCancelled) {
++    RecordReason(TRRSkippedReason::TRR_REQ_CANCELLED);
++    FailData(NS_FAILED(aStatus) ? aStatus : NS_ERROR_ABORT);
++    return;
++  }
++
++  if (NS_FAILED(aStatus)) {
++    if (aStatus == NS_ERROR_NET_TIMEOUT_EXTERNAL) {
++      RecordReason(TRRSkippedReason::TRR_NET_TIMEOUT);
++    } else if (aStatus == NS_ERROR_NET_RESET) {
++      RecordReason(TRRSkippedReason::TRR_NET_RESET);
++    } else if (aStatus == NS_ERROR_UNKNOWN_HOST) {
++      RecordReason(TRRSkippedReason::TRR_CHANNEL_DNS_FAIL);
++    } else {
++      RecordReason(TRRSkippedReason::TRR_UNKNOWN_CHANNEL_FAILURE);
++    }
++    FailData(aStatus);
++    return;
++  }
++
++  nsCOMPtr<nsIInputStream> stream;
++  nsresult rv =
++      NS_NewCStringInputStream(getter_AddRefs(stream), nsCString(aResponse));
++  if (NS_SUCCEEDED(rv)) {
++    rv = GetOrCreateDNSPacket()->OnDataAvailable(nullptr, stream, 0,
++                                                aResponse.Length());
++  }
++  if (NS_FAILED(rv)) {
++    HandleDecodeError(rv);
++    FailData(NS_ERROR_UNKNOWN_HOST);
++    return;
++  }
++
++  rv = On200Response(nullptr);
++  if (NS_FAILED(rv)) {
++    HandleDecodeError(rv);
++    FailData(NS_ERROR_UNKNOWN_HOST);
++  }
++}
++
+ // static
+ nsresult TRR::SetupTRRServiceChannelInternal(nsIHttpChannel* aChannel,
+                                              bool aUseGet,
+@@ -1000,6 +1083,14 @@
+          mChannel.get(), mHost.get(), mType, static_cast<uint32_t>(aStatus)));
+     mChannel->Cancel(aStatus);
+   }
++
++  if (mDoQTransaction) {
++    RecordReason(TRRSkippedReason::TRR_REQ_CANCELLED);
++    LOG(("TRR: %p canceling DoQ transaction %s %d status=%" PRIx32 "\n", this,
++         mHost.get(), mType, static_cast<uint32_t>(aStatus)));
++    RefPtr<DoQTransaction> transaction = std::move(mDoQTransaction);
++    transaction->Close(aStatus);
++  }
+ }
+ 
+ bool TRR::UseDefaultServer() { return !mRec || mRec->mTrrServer.IsEmpty(); }
+--- a/netwerk/dns/TRR.h
++++ b/netwerk/dns/TRR.h
+@@ -23,6 +23,7 @@
+ 
+ class TRRService;
+ class TRRServiceChannel;
++class DoQTransaction;
+ 
+ class TRR : public Runnable,
+             public nsITimerCallback,
+@@ -72,7 +73,7 @@
+   nsIEventTarget* Target() const { return mTarget; }
+ 
+  protected:
+-  virtual ~TRR() = default;
++  virtual ~TRR();
+   virtual DNSPacket* GetOrCreateDNSPacket();
+   virtual nsresult CreateQueryURI(nsIURI** aOutURI);
+   virtual const char* ContentType() const { return "application/dns-message"; }
+@@ -84,6 +85,8 @@
+   virtual void HandleEncodeError(nsresult aStatusCode) {}
+   virtual void HandleDecodeError(nsresult aStatusCode);
+   nsresult SendHTTPRequest();
++  nsresult SendDoQRequest(const nsACString& aBody);
++  void OnDoQResponse(nsresult aStatus, const nsACString& aResponse);
+   nsresult ReturnData(nsIChannel* aChannel);
+ 
+   // FailData() must be called to signal that the asynch TRR resolve is
+@@ -110,6 +113,7 @@
+ 
+   static already_AddRefed<nsIEventTarget> DefaultTarget();
+ 
++  RefPtr<DoQTransaction> mDoQTransaction;
+   nsCOMPtr<nsIChannel> mChannel;
+   enum TrrType mType { TRRTYPE_A };
+   UniquePtr<DNSPacket> mPacket;
+--- a/netwerk/dns/TRRServiceBase.cpp
++++ b/netwerk/dns/TRRServiceBase.cpp
+@@ -48,7 +48,8 @@
+   if (ios) {
+     ios->ExtractScheme(aURI, scheme);
+   }
+-  if (!scheme.Equals("https")) {
++  bool isDoQ = scheme.Equals("quic") && StaticPrefs::network_trr_quic_enabled();
++  if (!scheme.Equals("https") && !isDoQ) {
+     LOG(("TRRService TRR URI %s is not https. Not used.\n",
+          PromiseFlatCString(aURI).get()));
+     aURI.Truncate();
+@@ -95,6 +96,12 @@
+     return;
+   }
+ 
++  // DoQ transport: when enabled, the quic:// URI replaces the DoH URI.
++  if (StaticPrefs::network_trr_quic_enabled() && !mDoQURIPref.IsEmpty()) {
++    MaybeSetPrivateURI(mDoQURIPref);
++    return;
++  }
++
+   // The user has set a custom URI so it takes precedence.
+   if (!mURIPref.IsEmpty()) {
+     MaybeSetPrivateURI(mURIPref);
+@@ -175,6 +182,7 @@
+   Preferences::GetCString(kRolloutURIPref, mRolloutURIPref);
+   Preferences::GetCString("network.trr.default_provider_uri", mDefaultURIPref);
+   Preferences::GetCString("network.trr.ohttp.uri", mOHTTPURIPref);
++  Preferences::GetCString("network.trr.quic.uri", mDoQURIPref);
+ 
+   CheckURIPrefs();
+ }
+@@ -284,6 +292,12 @@
+     return;
+   }
+ 
++  if (dnsURI->SchemeIs("quic")) {
++    // DoQ runs over its own QUIC connection; there is no HTTP connection
++    // info to create for it.
++    return;
++  }
++
+   // Tag this lookup with a generation. Consecutive proxy config changes start
+   // overlapping ProxyConfigLookups that may complete out of order; only the
+   // most recent one is allowed to store its result, so a stale lookup (e.g.
+--- a/netwerk/dns/TRRServiceBase.h
++++ b/netwerk/dns/TRRServiceBase.h
+@@ -81,6 +81,7 @@
+   nsCString mRolloutURIPref;
+   nsCString mDefaultURIPref;
+   nsCString mOHTTPURIPref;
++  nsCString mDoQURIPref;
+ 
+   Atomic<nsIDNSService::ResolverMode, Relaxed> mMode{
+       nsIDNSService::MODE_NATIVEONLY};
+--- a/netwerk/dns/TRRService.cpp
++++ b/netwerk/dns/TRRService.cpp
+@@ -385,7 +385,9 @@
+   if (!name || !strcmp(name, TRR_PREF("uri")) ||
+       !strcmp(name, TRR_PREF("default_provider_uri")) ||
+       !strcmp(name, kRolloutURIPref) || !strcmp(name, TRR_PREF("ohttp.uri")) ||
+-      !strcmp(name, TRR_PREF("use_ohttp"))) {
++      !strcmp(name, TRR_PREF("use_ohttp")) ||
++      !strcmp(name, TRR_PREF("quic.uri")) ||
++      !strcmp(name, TRR_PREF("quic.enabled"))) {
+     OnTRRURIChange();
+   }
+   if (!name || !strcmp(name, TRR_PREF("credentials"))) {
+--- a/netwerk/socket/neqo_glue/cbindgen.toml
++++ b/netwerk/socket/neqo_glue/cbindgen.toml
+@@ -23,7 +23,7 @@
+ includes = ["certt.h", "prerror.h", "nsString.h", "nsTArray.h"]
+ 
+ [export]
+-exclude = ["NeqoDecoder", "NeqoEncoder", "NeqoHttp3Conn", "NetAddr"]
++exclude = ["NeqoDecoder", "NeqoEncoder", "NeqoDoQConn", "NeqoHttp3Conn", "NetAddr"]
+ item_types = ["globals", "enums", "structs", "unions", "typedefs", "opaque", "functions", "constants"]
+ 
+ [defines]
+--- a/netwerk/socket/neqo_glue/moz.build
++++ b/netwerk/socket/neqo_glue/moz.build
+@@ -4,6 +4,7 @@
+ 
+ EXPORTS.mozilla.net += [
+     "AppleFastDatapathProbe.h",
++    "NeqoDoQConn.h",
+     "NeqoHttp3Conn.h",
+ ]
+ 
+--- a/netwerk/socket/neqo_glue/NeqoDoQConn.h
++++ b/netwerk/socket/neqo_glue/NeqoDoQConn.h
+@@ -0,0 +1,71 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef NeqoDoQConn_h_
++#define NeqoDoQConn_h_
++
++#include "mozilla/net/neqo_glue_ffi_generated.h"
++#include "nsString.h"
++#include "nsTArray.h"
++
++namespace mozilla::net {
++
++// C++ wrapper around the Rust DoQ connection (netwerk/socket/neqo_glue/src/doq.rs).
++// Unlike NeqoHttp3Conn this drives a raw QUIC connection with ALPN "doq"
++// (RFC 9250), not HTTP/3.
++class NeqoDoQConn final {
++ public:
++  static nsresult Create(const nsACString& aServerName,
++                         const NetAddr& aLocalAddr, const NetAddr& aRemoteAddr,
++                         uint32_t aIdleTimeout, NeqoDoQConn** aConn) {
++    return neqo_doqconn_new(&aServerName, &aLocalAddr, &aRemoteAddr,
++                           aIdleTimeout, (const NeqoDoQConn**)aConn);
++  }
++
++  NeqoDoQConn() = delete;
++  ~NeqoDoQConn() = delete;
++  NeqoDoQConn(const NeqoDoQConn&) = delete;
++  NeqoDoQConn& operator=(const NeqoDoQConn&) = delete;
++
++  nsresult ProcessInput(const NetAddr& aRemoteAddr,
++                        const nsTArray<uint8_t>& aPacket) {
++    return neqo_doqconn_process_input(this, &aRemoteAddr, &aPacket);
++  }
++
++  nsresult ProcessOutputAndSend(void* aContext, SendFunc aSendFunc,
++                                SetTimerFunc aSetTimerFunc) {
++    return neqo_doqconn_process_output_and_send(this, aContext, aSendFunc,
++                                                aSetTimerFunc);
++  }
++
++  nsresult SendQuery(const nsACString& aQuery) {
++    return neqo_doqconn_send_query(this, &aQuery);
++  }
++
++  // Id of the next stream with a readable response, or UINT64_MAX.
++  uint64_t NextResponseStream() {
++    return neqo_doqconn_next_response_stream(this);
++  }
++
++  nsresult ReadResponse(uint64_t aStreamId, nsTArray<uint8_t>& aData,
++                        bool* aFin) {
++    return neqo_doqconn_read_response(this, aStreamId, &aData, aFin);
++  }
++
++  bool AuthenticationNeeded() {
++    return neqo_doqconn_authentication_needed(this);
++  }
++
++  void Authenticated(PRErrorCode aError) {
++    neqo_doqconn_authenticated(this, aError);
++  }
++
++  bool IsClosed() { return neqo_doqconn_is_closed(this); }
++
++  void Close(uint64_t aError) { neqo_doqconn_close(this, aError); }
++};
++
++}  // namespace mozilla::net
++
++#endif  // NeqoDoQConn_h_
+--- a/netwerk/socket/neqo_glue/src/doq.rs
++++ b/netwerk/socket/neqo_glue/src/doq.rs
+@@ -0,0 +1,371 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! DNS over QUIC (RFC 9250) over a raw `neqo_transport::Connection`.
++//!
++//! DoQ is not HTTP/3: the ALPN is "doq", every DNS query uses its own
++//! client-initiated bidirectional stream, and the stream payload is the
++//! 2-octet length-prefixed DNS message (framed by the C++ caller). This
++//! wrapper therefore does not reuse `NeqoHttp3Conn`.
++
++use std::{
++    cell::RefCell,
++    collections::VecDeque,
++    ffi::c_void,
++    net::SocketAddr,
++    rc::Rc,
++    time::{Duration, Instant},
++};
++
++use neqo_common::{event::Provider as _, Datagram, Tos};
++use neqo_transport::{
++    Connection, ConnectionEvent, ConnectionParameters, Error as TransportError, Output,
++    RandomConnectionIdGenerator, State, StreamId, StreamType, Version,
++};
++use nserror::{
++    nsresult, NS_BASE_STREAM_WOULD_BLOCK, NS_ERROR_INVALID_ARG, NS_ERROR_NOT_CONNECTED,
++    NS_ERROR_UNEXPECTED, NS_OK,
++};
++use nsstring::nsACString;
++use nss_rs::PRErrorCode;
++use thin_vec::ThinVec;
++use xpcom::{AtomicRefcnt, RefCounted, RefPtr};
++
++use crate::{
++    call_send_func, callback_timeout_us, netaddr_to_socket_addr, NetAddr, SendFunc, SetTimerFunc,
++};
++
++/// ALPN token for DoQ (RFC 9250, Section 8.1).
++const DOQ_ALPN: &str = "doq";
++
++/// DoQ application error codes (RFC 9250, Section 4.3).
++const DOQ_REQUEST_CANCELLED: u64 = 0x3;
++
++#[repr(C)]
++pub struct NeqoDoQConn {
++    conn: Connection,
++    local_addr: SocketAddr,
++    remote_addr: SocketAddr,
++    /// Streams the transport reported readable, oldest first.
++    readable: VecDeque<StreamId>,
++    /// Query waiting for the handshake to complete: a client cannot open a
++    /// stream before the handshake, except in 0-RTT, which we do not use.
++    pending_query: Option<Vec<u8>>,
++    /// The stream created for `pending_query`, once it exists.
++    query_stream: Option<StreamId>,
++    /// A datagram from a previous `process_output` that could not be sent.
++    buffered_outbound_datagram: Option<Datagram>,
++    auth_needed: bool,
++    closed: bool,
++    refcnt: AtomicRefcnt,
++}
++
++impl NeqoDoQConn {
++    fn new(
++        server_name: &str,
++        local: SocketAddr,
++        remote: SocketAddr,
++        idle_timeout: u32,
++    ) -> Result<RefPtr<Self>, nsresult> {
++        let params = ConnectionParameters::default()
++            .versions(Version::Version1, vec![Version::Version1])
++            .idle_timeout(Duration::from_secs(idle_timeout.into()));
++
++        let Ok(conn) = Connection::new_client(
++            server_name,
++            &[DOQ_ALPN],
++            Rc::new(RefCell::new(RandomConnectionIdGenerator::new(3))),
++            local,
++            remote,
++            params,
++            Instant::now(),
++        ) else {
++            return Err(NS_ERROR_INVALID_ARG);
++        };
++
++        let conn = Box::into_raw(Box::new(Self {
++            conn,
++            local_addr: local,
++            remote_addr: remote,
++            readable: VecDeque::new(),
++            pending_query: None,
++            query_stream: None,
++            buffered_outbound_datagram: None,
++            auth_needed: false,
++            closed: false,
++            refcnt: unsafe { AtomicRefcnt::new() },
++        }));
++        unsafe { RefPtr::from_raw(conn).ok_or(NS_ERROR_NOT_CONNECTED) }
++    }
++
++    fn process_events(&mut self) {
++        while let Some(event) = self.conn.next_event() {
++            match event {
++                ConnectionEvent::AuthenticationNeeded => self.auth_needed = true,
++                ConnectionEvent::RecvStreamReadable { stream_id } => {
++                    if !self.readable.contains(&stream_id) {
++                        self.readable.push_back(stream_id);
++                    }
++                }
++                ConnectionEvent::StateChange(State::Connected) => self.send_pending_query(),
++                ConnectionEvent::StateChange(
++                    State::Closing { .. } | State::Draining { .. } | State::Closed(_),
++                ) => {
++                    self.closed = true;
++                }
++                _ => {}
++            }
++        }
++    }
++
++    /// Opens the query stream once the handshake allows it (RFC 9250, 4.2).
++    fn send_pending_query(&mut self) {
++        let Some(query) = self.pending_query.take() else {
++            return;
++        };
++        let Ok(stream_id) = self.conn.stream_create(StreamType::BiDi) else {
++            self.pending_query = Some(query);
++            return;
++        };
++        match self.conn.stream_send_atomic(stream_id, &query) {
++            Ok(true) => {}
++            _ => {
++                self.pending_query = Some(query);
++                _ = self.conn.stream_stop_sending(stream_id, DOQ_REQUEST_CANCELLED);
++                return;
++            }
++        }
++        if self.conn.stream_close_send(stream_id).is_ok() {
++            self.query_stream = Some(stream_id);
++        }
++    }
++}
++
++/// Create a new DoQ connection. `server_name` is the SNI/authentication name
++/// and the caller is responsible for resolving it beforehand.
++///
++/// # Safety
++///
++/// `local_addr` and `remote_addr` must be valid pointers. Exposed over FFI.
++#[no_mangle]
++pub unsafe extern "C" fn neqo_doqconn_new(
++    server_name: &nsACString,
++    local_addr: *const NetAddr,
++    remote_addr: *const NetAddr,
++    idle_timeout: u32,
++    result: &mut *const NeqoDoQConn,
++) -> nsresult {
++    *result = std::ptr::null_mut();
++
++    let Ok(server_name) = std::str::from_utf8(server_name) else {
++        return NS_ERROR_INVALID_ARG;
++    };
++    let local = match netaddr_to_socket_addr(local_addr) {
++        Ok(addr) => addr,
++        Err(result) => return result,
++    };
++    let remote = match netaddr_to_socket_addr(remote_addr) {
++        Ok(addr) => addr,
++        Err(result) => return result,
++    };
++
++    match NeqoDoQConn::new(server_name, local, remote, idle_timeout) {
++        Ok(conn) => {
++            conn.forget(result);
++            NS_OK
++        }
++        Err(e) => e,
++    }
++}
++
++/// Feed one received QUIC datagram into the connection.
++///
++/// # Safety
++///
++/// `remote_addr` and `packet` must be valid pointers. Exposed over FFI.
++#[no_mangle]
++pub unsafe extern "C" fn neqo_doqconn_process_input(
++    conn: &mut NeqoDoQConn,
++    remote_addr: *const NetAddr,
++    packet: *const ThinVec<u8>,
++) -> nsresult {
++    let remote = match netaddr_to_socket_addr(remote_addr) {
++        Ok(addr) => addr,
++        Err(result) => return result,
++    };
++    let d = Datagram::new(
++        remote,
++        conn.local_addr,
++        Tos::default(),
++        (*packet).as_slice(),
++    );
++    conn.conn.process_input(d, Instant::now());
++    conn.process_events();
++    NS_OK
++}
++
++/// Produce outgoing datagrams and hand them to `send_func`.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_process_output_and_send(
++    conn: &mut NeqoDoQConn,
++    context: *mut c_void,
++    send_func: SendFunc,
++    set_timer_func: SetTimerFunc,
++) -> nsresult {
++    loop {
++        let dg = match conn.buffered_outbound_datagram.take() {
++            Some(dg) => dg,
++            None => match conn.conn.process_output(Instant::now()) {
++                Output::Datagram(dg) => dg,
++                Output::Callback(to) => {
++                    let Some(timeout_us) = callback_timeout_us(to) else {
++                        return NS_ERROR_UNEXPECTED;
++                    };
++                    set_timer_func(context, timeout_us);
++                    break;
++                }
++                Output::None => {
++                    set_timer_func(context, u64::MAX);
++                    break;
++                }
++            },
++        };
++
++        let Ok(len) = u32::try_from(dg.data().len()) else {
++            return NS_ERROR_UNEXPECTED;
++        };
++        let rv = call_send_func(send_func, context, dg.destination(), dg.data().as_ptr(), len);
++        if rv == NS_BASE_STREAM_WOULD_BLOCK {
++            conn.buffered_outbound_datagram = Some(dg);
++            return rv;
++        }
++        if rv != NS_OK {
++            return rv;
++        }
++    }
++    NS_OK
++}
++
++/// Queue one length-prefixed DNS query. It is written to a new stream as soon
++/// as the handshake permits, then the send side is closed (FIN).
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_send_query(
++    conn: &mut NeqoDoQConn,
++    query: &nsACString,
++) -> nsresult {
++    if conn.pending_query.is_some() || conn.query_stream.is_some() {
++        return NS_ERROR_UNEXPECTED;
++    }
++    let query: &[u8] = query;
++    conn.pending_query = Some(query.to_vec());
++    conn.send_pending_query();
++    NS_OK
++}
++
++/// Returns the id of the next stream with a readable response, or `u64::MAX`.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_next_response_stream(conn: &mut NeqoDoQConn) -> u64 {
++    conn.process_events();
++    conn.readable
++        .front()
++        .map_or(u64::MAX, |stream_id| stream_id.as_u64())
++}
++
++/// Append available response bytes of `stream_id` to `data`.
++/// `fin` is set when the server closed its side of the stream.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_read_response(
++    conn: &mut NeqoDoQConn,
++    stream_id: u64,
++    data: &mut ThinVec<u8>,
++    fin: &mut bool,
++) -> nsresult {
++    let stream_id = StreamId::new(stream_id);
++    let mut buf = [0u8; 4096];
++    match conn.conn.stream_recv(stream_id, &mut buf) {
++        Ok((n, is_fin)) => {
++            for byte in &buf[..n] {
++                data.push(*byte);
++            }
++            *fin = is_fin;
++            if is_fin {
++                conn.readable.retain(|id| *id != stream_id);
++            }
++            if n == 0 && !is_fin {
++                NS_BASE_STREAM_WOULD_BLOCK
++            } else {
++                NS_OK
++            }
++        }
++        Err(TransportError::NoMoreData) => {
++            conn.readable.retain(|id| *id != stream_id);
++            *fin = true;
++            NS_OK
++        }
++        Err(_) => NS_BASE_STREAM_WOULD_BLOCK,
++    }
++}
++
++/// Whether the connection needs the TLS certificate to be authenticated.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_authentication_needed(conn: &mut NeqoDoQConn) -> bool {
++    conn.process_events();
++    conn.auth_needed
++}
++
++/// Report the result of the certificate verification done by NSS.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_authenticated(conn: &mut NeqoDoQConn, error: PRErrorCode) {
++    conn.auth_needed = false;
++    conn.conn.authenticated(error.into(), Instant::now());
++    conn.process_events();
++}
++
++/// Whether the connection is closing or closed.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_is_closed(conn: &mut NeqoDoQConn) -> bool {
++    conn.process_events();
++    conn.closed
++}
++
++/// Abort the outstanding query and close the connection gracefully.
++#[no_mangle]
++pub extern "C" fn neqo_doqconn_close(conn: &mut NeqoDoQConn, error: u64) {
++    if let Some(stream_id) = conn.query_stream {
++        _ = conn.conn.stream_stop_sending(stream_id, error);
++    }
++    conn.conn.close(Instant::now(), error, "closed by application");
++    conn.process_events();
++}
++
++// xpcom::RefPtr support
++unsafe impl RefCounted for NeqoDoQConn {
++    unsafe fn addref(&self) {
++        neqo_doqconn_addref(self);
++    }
++    unsafe fn release(&self) {
++        neqo_doqconn_release(self);
++    }
++}
++
++/// # Safety
++///
++/// See [`AtomicRefcnt::inc`].
++#[no_mangle]
++pub unsafe extern "C" fn neqo_doqconn_addref(conn: &NeqoDoQConn) {
++    conn.refcnt.inc();
++}
++
++/// # Safety
++///
++/// Manually drops a pointer without consuming pointee. The caller needs to
++/// ensure no other references remain. In addition safety conditions of
++/// [`AtomicRefcnt::dec`] apply.
++#[no_mangle]
++pub unsafe extern "C" fn neqo_doqconn_release(conn: &NeqoDoQConn) {
++    let rc = conn.refcnt.dec();
++    if rc == 0 {
++        drop(Box::from_raw(std::ptr::from_ref(conn).cast_mut()));
++    }
++}
+--- a/netwerk/socket/neqo_glue/src/lib.rs
++++ b/netwerk/socket/neqo_glue/src/lib.rs
+@@ -4,6 +4,8 @@
+ 
+ #![expect(clippy::missing_panics_doc, reason = "OK here")]
+ 
++mod doq;
++
+ #[cfg(feature = "fuzzing")]
+ use std::time::Duration;
+ use std::{
+@@ -202,7 +204,7 @@
+     }
+ }
+ 
+-fn netaddr_to_socket_addr(arg: *const NetAddr) -> Result<SocketAddr, nsresult> {
++pub(crate) fn netaddr_to_socket_addr(arg: *const NetAddr) -> Result<SocketAddr, nsresult> {
+     if arg.is_null() {
+         return Err(NS_ERROR_INVALID_ARG);
+     }
+@@ -374,7 +376,7 @@
+     c.set_certificate_compression::<BrotliCertDecoder>()
+ }
+ 
+-type SendFunc = extern "C" fn(
++pub(crate) type SendFunc = extern "C" fn(
+     context: *mut c_void,
+     addr_family: u16,
+     addr: *const u8,
+@@ -385,10 +387,10 @@
+     size: u32,
+ ) -> nsresult;
+ 
+-type SetTimerFunc = extern "C" fn(context: *mut c_void, timeout_us: u64);
++pub(crate) type SetTimerFunc = extern "C" fn(context: *mut c_void, timeout_us: u64);
+ 
+ /// Rounds up so the timer never fires before the deadline.
+-fn callback_timeout_us(to: Duration) -> Option<u64> {
++pub(crate) fn callback_timeout_us(to: Duration) -> Option<u64> {
+     let to = if to.is_zero() {
+         Duration::from_millis(1)
+     } else {
+@@ -397,7 +399,7 @@
+     u64::try_from(to.as_nanos().div_ceil(1_000)).ok()
+ }
+ 
+-fn call_send_func(
++pub(crate) fn call_send_func(
+     send_func: SendFunc,
+     context: *mut c_void,
+     dest: SocketAddr,
+--- a/netwerk/test/gtest/moz.build
++++ b/netwerk/test/gtest/moz.build
+@@ -14,6 +14,7 @@
+     "TestCookie.cpp",
+     "TestDNS.cpp",
+     "TestDNSPacket.cpp",
++    "TestDoQFraming.cpp",
+     "TestEtcHostsParsing.cpp",
+     "TestHeaders.cpp",
+     "TestHostRecordQueue.cpp",
+--- a/netwerk/test/gtest/TestDoQFraming.cpp
++++ b/netwerk/test/gtest/TestDoQFraming.cpp
+@@ -0,0 +1,68 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "gtest/gtest.h"
++#include "mozilla/net/DoQFraming.h"
++
++using namespace mozilla::net::doq;
++
++TEST(DoQFraming, Append)
++{
++  const uint8_t message[] = {0x00, 0x01, 0x02, 0x03};
++  uint8_t out[16] = {};
++  size_t written = 0;
++  ASSERT_TRUE(
++      AppendMessage(out, sizeof(out), message, sizeof(message), &written));
++  ASSERT_EQ(written, 6u);
++  EXPECT_EQ(out[0], 0u);
++  EXPECT_EQ(out[1], 4u);
++  EXPECT_EQ(out[2], 0u);
++  EXPECT_EQ(out[5], 3u);
++}
++
++TEST(DoQFraming, AppendTooSmall)
++{
++  const uint8_t message[] = {1, 2, 3};
++  uint8_t out[4] = {};
++  size_t written = 0;
++  EXPECT_FALSE(
++      AppendMessage(out, sizeof(out), message, sizeof(message), &written));
++}
++
++TEST(DoQFraming, ExtractPartial)
++{
++  const uint8_t buffer[] = {0x00, 0x10, 0x01, 0x02};
++  const uint8_t* message = nullptr;
++  size_t length = 0;
++  size_t consumed = 0;
++  EXPECT_EQ(
++      ExtractMessage(buffer, sizeof(buffer), &message, &length, &consumed),
++      ExtractResult::NeedMoreData);
++}
++
++TEST(DoQFraming, ExtractComplete)
++{
++  const uint8_t buffer[] = {0x00, 0x03, 0x0a, 0x0b, 0x0c, 0xff};
++  const uint8_t* message = nullptr;
++  size_t length = 0;
++  size_t consumed = 0;
++  ASSERT_EQ(
++      ExtractMessage(buffer, sizeof(buffer), &message, &length, &consumed),
++      ExtractResult::Complete);
++  ASSERT_EQ(length, 3u);
++  ASSERT_EQ(consumed, 5u);
++  EXPECT_EQ(message[0], 0x0a);
++  EXPECT_EQ(message[2], 0x0c);
++}
++
++TEST(DoQFraming, ExtractEmptyPrefix)
++{
++  const uint8_t buffer[] = {0x00};
++  const uint8_t* message = nullptr;
++  size_t length = 0;
++  size_t consumed = 0;
++  EXPECT_EQ(
++      ExtractMessage(buffer, sizeof(buffer), &message, &length, &consumed),
++      ExtractResult::NeedMoreData);
++}

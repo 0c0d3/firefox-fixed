@@ -1,0 +1,25 @@
+# AdGuard DNS public resolver endpoints (excerpt)
+# Source: https://adguard-dns.io/kb/general/dns-providers/
+# Retrieved: 2026-12-13 via HTTP GET.  The page lists these URIs without a
+# port; RFC 9250 s4.1.1 assigns UDP port 853 to DoQ by default.
+
+AdGuard DNS (Default)
+  DNS-over-HTTPS   https://dns.adguard-dns.com/dns-query
+  DNS-over-TLS     tls://dns.adguard-dns.com
+  DNS-over-QUIC    quic://dns.adguard-dns.com
+  DNS (plain)      94.140.14.14, 94.140.15.15
+                   2a10:50c0::ad1:ff, 2a10:50c0::ad2:ff
+
+Family Protection
+  DNS-over-HTTPS   https://family.adguard-dns.com/dns-query
+  DNS-over-TLS     tls://family.adguard-dns.com
+  DNS-over-QUIC    quic://family.adguard-dns.com
+  DNS (plain)      94.140.14.15, 94.140.15.16
+                   2a10:50c0::bad1:ff, 2a10:50c0::bad2:ff
+
+Non-filtering
+  DNS-over-HTTPS   https://unfiltered.adguard-dns.com/dns-query
+  DNS-over-TLS     tls://unfiltered.adguard-dns.com
+  DNS-over-QUIC    quic://unfiltered.adguard-dns.com
+  DNS (plain)      94.140.14.140, 94.140.14.141
+                   2a10:50c0::1:ff, 2a10:50c0::2:ff

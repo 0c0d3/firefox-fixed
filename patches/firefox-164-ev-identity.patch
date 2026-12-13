@@ -1,0 +1,64 @@
+--- a/browser/base/content/browser-siteIdentity.js
++++ b/browser/base/content/browser-siteIdentity.js
+@@ -887,6 +887,31 @@
+           [this.getIdentityData().caOrg]
+         );
+       }
++
++      // FF-EV: only for an EV connection, show the signing institution in
++      // the identity block. The certificate comes from
++      // gBrowser.securityUI.secInfo (nsITransportSecurityInfo.serverCert),
++      // exposed by getIdentityData(), which reads nsIX509Cert
++      // (organization, issuerOrganization, subjectName, issuerName).
++      if (this._isEV) {
++        let iData = this.getIdentityData();
++        let signer = iData.subjectOrg;
++        if (signer) {
++          icon_label = signer;
++        } else if (iData.caOrg) {
++          // No O= in the subject (typical DV cert): name the issuing CA
++          // explicitly so it cannot be mistaken for the site owner.
++          icon_label = "CA: " + iData.caOrg;
++        }
++        if (icon_label) {
++          this._identityBox.classList.add("ffEvSigner");
++          tooltip =
++            "Sujeto: " +
++            (iData.cert.subjectName || "?") +
++            "\nEmisor: " +
++            (iData.cert.issuerName || "?");
++        }
++      }
+     } else if (this._isBrokenConnection) {
+       // This is a secure connection, but something is wrong.
+       this._identityBox.className = "unknownIdentity";
+--- a/browser/themes/shared/identity-block/identity-block.css
++++ b/browser/themes/shared/identity-block/identity-block.css
+@@ -905,3 +905,27 @@
+     opacity: 0;
+   }
+ }
++
++/* FF-EV: EV-only signer indicator. The ffEvSigner class is added only when
++   gIdentityHandler._isEV is true, so non-EV connections keep the current UI. */
++#identity-box.ffEvSigner {
++  > #identity-icon-box {
++    background-color: #0a2540;
++    border-radius: 6px;
++  }
++
++  #identity-icon-label {
++    color: #ffffff;
++    max-width: 32ch;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++    padding-inline: 6px;
++  }
++
++  #identity-icon {
++    color: #ffffff;
++    fill: #ffffff;
++    fill-opacity: 1;
++  }
++}

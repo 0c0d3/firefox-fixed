@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FF-EV · identidad del sitio</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true">EV</span>
+      <div>
+        <h1>Identidad del sitio</h1>
+        <p class="subtitle">Certificado TLS de la pestaña activa</p>
+      </div>
+    </header>
+
+    <main id="content" aria-live="polite">
+      <p class="empty" id="empty">
+        Abrí una página HTTPS y volvé a abrir este panel.
+      </p>
+    </main>
+
+    <footer>
+      <p>Prototipo FF-EV · no verifica EV por sí mismo</p>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

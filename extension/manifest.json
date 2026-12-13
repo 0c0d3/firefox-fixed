@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "FF-EV Identity Panel (prototipo)",
+  "version": "0.1.0",
+  "description": "Muestra el certificado TLS y el firmante del sitio en un panel azul oscuro. No afirma estado EV: no recibe los OIDs de política del certificado.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ff-ev-proto@example.invalid",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": ["webRequest", "webRequestBlocking", "storage"],
+  "host_permissions": ["https://*/*"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_title": "FF-EV · identidad del sitio",
+    "default_popup": "popup.html"
+  }
+}

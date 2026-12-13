@@ -1,0 +1,42 @@
+
+===== DoQ-capable CLI clients =====
+kdig: absent
+doggo: absent
+q: absent
+dnslookup: absent
+quic_client: absent
+h3client: absent
+
+===== dig =====
+DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu
+--- QUIC/DoQ option in dig? ---
+(no QUIC/DoQ option; dig has +tls and +https only)
+
+===== OpenSSL =====
+OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
+--- QUIC option in s_client? ---
+(no QUIC option in OpenSSL 3.0 s_client)
+
+===== curl =====
+curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7 libpsl/0.21.2 (+libidn2/2.3.7) libssh/0.10.6/openssl/zlib nghttp2/1.59.0 librtmp/2.3 OpenLDAP/2.6.10
+Release-Date: 2023-12-06, security patched: 8.5.0-2ubuntu10.16
+--- protocol features ---
+Protocols: dict file ftp ftps gopher gophers http https imap imaps ldap ldaps mqtt pop3 pop3s rtmp rtsp scp sftp smb smbs smtp smtps telnet tftp
+Features: alt-svc AsynchDNS brotli GSS-API HSTS HTTP2 HTTPS-proxy IDN IPv6 Kerberos Largefile libz NTLM PSL SPNEGO SSL threadsafe TLS-SRP UnixSockets zstd
+HTTP/3: no
+
+===== Python QUIC libraries =====
+aioquic: absent
+quic: absent
+dnspython: absent
+
+===== Firefox build toolchain =====
+clang: absent
+clang++: absent
+rustc: absent
+cargo: absent
+mach: absent
+g++: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+
+===== Disk =====
+/dev/nvme0n1p2   117G    83G   29G  75% /

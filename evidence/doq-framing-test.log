@@ -1,0 +1,13 @@
+ok   append 3-byte message
+ok   written == 5
+ok   length prefix and payload
+ok   append into exact-size buffer
+ok   reject short buffer
+ok   reject empty message
+ok   partial message -> NeedMoreData
+ok   first of two messages complete
+ok   first message values
+ok   second message complete
+ok   second message values
+ok   zero-length message extracts (rejected later by the DNS decoder)
+0 failure(s)

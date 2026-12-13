@@ -1,0 +1,30 @@
+=== hostname resolution on 2026-12-13T17:50:31Z ===
+$ getent ahosts dns.adguard-dns.com
+94.140.15.15    STREAM dns.adguard-dns.com
+94.140.15.15    DGRAM  
+94.140.15.15    RAW    
+94.140.14.14    STREAM 
+94.140.14.14    DGRAM  
+94.140.14.14    RAW    
+2a10:50c0::ad1:ff STREAM 
+2a10:50c0::ad1:ff DGRAM  
+2a10:50c0::ad1:ff RAW    
+2a10:50c0::ad2:ff STREAM 
+2a10:50c0::ad2:ff DGRAM  
+2a10:50c0::ad2:ff RAW    
+
+$ getent ahostsv6 dns.adguard-dns.com
+2a10:50c0::ad2:ff STREAM dns.adguard-dns.com
+2a10:50c0::ad2:ff DGRAM  
+2a10:50c0::ad2:ff RAW    
+2a10:50c0::ad1:ff STREAM 
+2a10:50c0::ad1:ff DGRAM  
+2a10:50c0::ad1:ff RAW    
+
+$ dig +short dns.adguard-dns.com A
+94.140.14.14
+94.140.15.15
+
+$ dig +short dns.adguard-dns.com AAAA
+2a10:50c0::ad2:ff
+2a10:50c0::ad1:ff

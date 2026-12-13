@@ -1,0 +1,455 @@
+# RFC 9250 - DNS over Dedicated QUIC Connections (excerpt)
+# Source: https://www.rfc-editor.org/rfc/rfc9250.txt
+# Retrieved: 2026-12-13. Sections kept: 4.1., 4.1.1., 4.2., 4.2.1., 4.3., 4.3.1., 4.3.2., 4.3.3., 4.3.4., 4.6., 5.1., 5.2., 5.4., 5.5.1., 5.5.3., 8.1., 8.2.
+# (Page footers removed; nothing else changed.)
+
+4.1.  Connection Establishment
+
+   DoQ connections are established as described in the QUIC transport
+   specification [RFC9000].  During connection establishment, DoQ
+   support is indicated by selecting the Application-Layer Protocol
+   Negotiation (ALPN) token "doq" in the crypto handshake.
+
+4.1.1.  Port Selection
+
+   By default, a DNS server that supports DoQ MUST listen for and accept
+   QUIC connections on the dedicated UDP port 853 (Section 8), unless
+   there is a mutual agreement to use another port.
+
+   By default, a DNS client desiring to use DoQ with a particular server
+   MUST establish a QUIC connection to UDP port 853 on the server,
+   unless there is a mutual agreement to use another port.
+
+   DoQ connections MUST NOT use UDP port 53.  This recommendation
+   against use of port 53 for DoQ is to avoid confusion between DoQ and
+   the use of DNS over UDP [RFC1035].  The risk of confusion exists even
+   if two parties agreed on port 53, as other parties without knowledge
+   of that agreement might still try to use that port.
+
+   In the stub to recursive scenario, the use of port 443 as a mutually
+   agreed alternative port can be operationally beneficial, since port
+   443 is used by many services using QUIC and HTTP-3 and is thus less
+   likely to be blocked than other ports.  Several mechanisms for stubs
+   to discover recursives offering encrypted transports, including the
+   use of custom ports, are the subject of ongoing work.
+
+4.2.  Stream Mapping and Usage
+
+   The mapping of DNS traffic over QUIC streams takes advantage of the
+   QUIC stream features detailed in Section 2 of [RFC9000], the QUIC
+   transport specification.
+
+   DNS query/response traffic [RFC1034] [RFC1035] follows a simple
+   pattern in which the client sends a query, and the server provides
+   one or more responses (multiple responses can occur in zone
+   transfers).
+
+   The mapping specified here requires that the client select a separate
+   QUIC stream for each query.  The server then uses the same stream to
+   provide all the response messages for that query.  In order for
+   multiple responses to be parsed, a 2-octet length field is used in
+   exactly the same way as the 2-octet length field defined for DNS over
+   TCP [RFC1035].  The practical result of this is that the content of
+   each QUIC stream is exactly the same as the content of a TCP
+   connection that would manage exactly one query.
+
+   All DNS messages (queries and responses) sent over DoQ connections
+   MUST be encoded as a 2-octet length field followed by the message
+   content as specified in [RFC1035].
+
+   The client MUST select the next available client-initiated
+   bidirectional stream for each subsequent query on a QUIC connection,
+   in conformance with the QUIC transport specification [RFC9000].
+   Packet losses and other network events might cause queries to arrive
+   in a different order.  Servers SHOULD process queries as they arrive,
+   as not doing so would cause unnecessary delays.
+
+   The client MUST send the DNS query over the selected stream and MUST
+   indicate through the STREAM FIN mechanism that no further data will
+   be sent on that stream.
+
+   The server MUST send the response(s) on the same stream and MUST
+   indicate, after the last response, through the STREAM FIN mechanism
+   that no further data will be sent on that stream.
+
+   Therefore, a single DNS transaction consumes a single bidirectional
+   client-initiated stream.  This means that the client's first query
+   occurs on QUIC stream 0, the second on 4, and so on (see Section 2.1
+   of [RFC9000]).
+
+   Servers MAY defer processing of a query until the STREAM FIN has been
+   indicated on the stream selected by the client.
+
+   Servers and clients MAY monitor the number of "dangling" streams.
+   These are open streams where the following events have not occurred
+   after implementation-defined timeouts:
+
+   *  the expected queries or responses have not been received or,
+
+   *  the expected queries or responses have been received but not the
+      STREAM FIN
+
+   Implementations MAY impose a limit on the number of such dangling
+   streams.  If limits are encountered, implementations MAY close the
+   connection.
+
+4.2.1.  DNS Message IDs
+
+   When sending queries over a QUIC connection, the DNS Message ID MUST
+   be set to 0.  The stream mapping for DoQ allows for unambiguous
+   correlation of queries and responses, so the Message ID field is not
+   required.
+
+   This has implications for proxying DoQ messages to and from other
+   transports.  For example, proxies may have to manage the fact that
+   DoQ can support a larger number of outstanding queries on a single
+   connection than, for example, DNS over TCP, because DoQ is not
+   limited by the Message ID space.  This issue already exists for DoH,
+   where a Message ID of 0 is recommended.
+
+   When forwarding a DNS message from DoQ over another transport, a DNS
+   Message ID MUST be generated according to the rules of the protocol
+   that is in use.  When forwarding a DNS message from another transport
+   over DoQ, the Message ID MUST be set to 0.
+
+4.3.  DoQ Error Codes
+
+   The following error codes are defined for use when abruptly
+   terminating streams, for use as application protocol error codes when
+   aborting reading of streams, or for immediately closing connections:
+
+   DOQ_NO_ERROR (0x0):  No error.  This is used when the connection or
+      stream needs to be closed, but there is no error to signal.
+
+   DOQ_INTERNAL_ERROR (0x1):  The DoQ implementation encountered an
+      internal error and is incapable of pursuing the transaction or the
+      connection.
+
+   DOQ_PROTOCOL_ERROR (0x2):  The DoQ implementation encountered a
+      protocol error and is forcibly aborting the connection.
+
+   DOQ_REQUEST_CANCELLED (0x3):  A DoQ client uses this to signal that
+      it wants to cancel an outstanding transaction.
+
+   DOQ_EXCESSIVE_LOAD (0x4):  A DoQ implementation uses this to signal
+      when closing a connection due to excessive load.
+
+   DOQ_UNSPECIFIED_ERROR (0x5):  A DoQ implementation uses this in the
+      absence of a more specific error code.
+
+   DOQ_ERROR_RESERVED (0xd098ea5e):  An alternative error code used for
+      tests.
+
+   See Section 8.4 for details on registering new error codes.
+
+4.3.1.  Transaction Cancellation
+
+   In QUIC, sending STOP_SENDING requests that a peer cease transmission
+   on a stream.  If a DoQ client wishes to cancel an outstanding
+   request, it MUST issue a QUIC STOP_SENDING, and it SHOULD use the
+   error code DOQ_REQUEST_CANCELLED.  It MAY use a more specific error
+   code registered according to Section 8.4.  The STOP_SENDING request
+   may be sent at any time but will have no effect if the server
+   response has already been sent, in which case the client will simply
+   discard the incoming response.  The corresponding DNS transaction
+   MUST be abandoned.
+
+   Servers that receive STOP_SENDING act in accordance with Section 3.5
+   of [RFC9000].  Servers SHOULD NOT continue processing a DNS
+   transaction if they receive a STOP_SENDING.
+
+   Servers MAY impose implementation limits on the total number or rate
+   of cancellation requests.  If limits are encountered, servers MAY
+   close the connection.  In this case, servers wanting to help client
+   debugging MAY use the error code DOQ_EXCESSIVE_LOAD.  There is always
+   a trade-off between helping good faith clients debug issues and
+   allowing denial-of-service attackers to test server defenses;
+   depending on circumstances servers might very well choose to send
+   different error codes.
+
+   Note that this mechanism provides a way for secondaries to cancel a
+   single zone transfer occurring on a given stream without having to
+   close the QUIC connection.
+
+   Servers MUST NOT continue processing a DNS transaction if they
+   receive a RESET_STREAM request from the client before the client
+   indicates the STREAM FIN.  The server MUST issue a RESET_STREAM to
+   indicate that the transaction is abandoned unless:
+
+   *  it has already done so for another reason or
+
+   *  it has already both sent the response and indicated the STREAM
+      FIN.
+
+4.3.2.  Transaction Errors
+
+   Servers normally complete transactions by sending a DNS response (or
+   responses) on the transaction's stream, including cases where the DNS
+   response indicates a DNS error.  For example, a client SHOULD be
+   notified of a Server Failure (SERVFAIL, [RFC1035]) through a response
+   with the Response Code set to SERVFAIL.
+
+   If a server is incapable of sending a DNS response due to an internal
+   error, it SHOULD issue a QUIC RESET_STREAM frame.  The error code
+   SHOULD be set to DOQ_INTERNAL_ERROR.  The corresponding DNS
+   transaction MUST be abandoned.  Clients MAY limit the number of
+   unsolicited QUIC RESET_STREAM frames received on a connection before
+   choosing to close the connection.
+
+   Note that this mechanism provides a way for primaries to abort a
+   single zone transfer occurring on a given stream without having to
+   close the QUIC connection.
+
+4.3.3.  Protocol Errors
+
+   Other error scenarios can occur due to malformed, incomplete, or
+   unexpected messages during a transaction.  These include (but are not
+   limited to):
+
+   *  a client or server receives a message with a non-zero Message ID
+
+   *  a client or server receives a STREAM FIN before receiving all the
+      bytes for a message indicated in the 2-octet length field
+
+   *  a client receives a STREAM FIN before receiving all the expected
+      responses
+
+   *  a server receives more than one query on a stream
+
+   *  a client receives a different number of responses on a stream than
+      expected (e.g., multiple responses to a query for an A record)
+
+   *  a client receives a STOP_SENDING request
+
+   *  the client or server does not indicate the expected STREAM FIN
+      after sending requests or responses (see Section 4.2)
+
+   *  an implementation receives a message containing the edns-tcp-
+      keepalive EDNS(0) Option [RFC7828] (see Section 5.5.2)
+
+   *  a client or a server attempts to open a unidirectional QUIC stream
+
+   *  a server attempts to open a server-initiated bidirectional QUIC
+      stream
+
+   *  a server receives a "replayable" transaction in 0-RTT data (for
+      servers not willing to handle this case, see Section 4.5)
+
+   If a peer encounters such an error condition, it is considered a
+   fatal error.  It SHOULD forcibly abort the connection using QUIC's
+   CONNECTION_CLOSE mechanism and SHOULD use the DoQ error code
+   DOQ_PROTOCOL_ERROR.  In some cases, it MAY instead silently abandon
+   the connection, which uses fewer of the local resources but makes
+   debugging at the offending node more difficult.
+
+   It is noted that the restrictions on use of the above EDNS(0) option
+   has implications for proxying messages from TCP/DoT/DoH over DoQ.
+
+4.3.4.  Alternative Error Codes
+
+   This specification describes specific error codes in Sections 4.3.1,
+   4.3.2, and 4.3.3.  These error codes are meant to facilitate
+   investigation of failures and other incidents.  New error codes may
+   be defined in future versions of DoQ or registered as specified in
+   Section 8.4.
+
+   Because new error codes can be defined without negotiation, use of an
+   error code in an unexpected context or receipt of an unknown error
+   code MUST be treated as equivalent to DOQ_UNSPECIFIED_ERROR.
+
+   Implementations MAY wish to test the support for the error code
+   extension mechanism by using error codes not listed in this document,
+   or they MAY use DOQ_ERROR_RESERVED.
+
+4.6.  Message Sizes
+
+   DoQ queries and responses are sent on QUIC streams, which in theory
+   can carry up to 2^62 bytes.  However, DNS messages are restricted in
+   practice to a maximum size of 65535 bytes.  This maximum size is
+   enforced by the use of a 2-octet message length field in DNS over TCP
+   [RFC1035] and DoT [RFC7858], and by the definition of the
+   "application/dns-message" for DoH [RFC8484].  DoQ enforces the same
+   restriction.
+
+   The Extension Mechanisms for DNS (EDNS(0)) [RFC6891] allow peers to
+   specify the UDP message size.  This parameter is ignored by DoQ.  DoQ
+   implementations always assume that the maximum message size is 65535
+   bytes.
+
+5.1.  Authentication
+
+   For the stub to recursive scenario, the authentication requirements
+   are the same as described in DoT [RFC7858] and "Usage Profiles for
+   DNS over TLS and DNS over DTLS" [RFC8310].  [RFC8932] states that DNS
+   privacy services SHOULD provide credentials that clients can use to
+   authenticate the server.  Given this, and to align with the
+   authentication model for DoH, DoQ stubs SHOULD use a Strict usage
+   profile.  Client authentication for the encrypted stub to recursive
+   scenario is not described in any DNS RFC.
+
+   For zone transfer, the authentication requirements are the same as
+   described in [RFC9103].
+
+   For the recursive to authoritative scenario, authentication
+   requirements are unspecified at the time of writing and are the
+   subject of ongoing work in the DPRIVE WG.
+
+5.2.  Fallback to Other Protocols on Connection Failure
+
+   If the establishment of the DoQ connection fails, clients MAY attempt
+   to fall back to DoT and then potentially cleartext, as specified in
+   DoT [RFC7858] and "Usage Profiles for DNS over TLS and DNS over DTLS"
+   [RFC8310], depending on their usage profile.
+
+   DNS clients SHOULD remember server IP addresses that don't support
+   DoQ.  Mobile clients might also remember the lack of DoQ support by
+   given IP addresses on a per-context basis (e.g., per network or
+   provisioning domain).
+
+   Timeouts, connection refusals, and QUIC handshake failures are
+   indicators that a server does not support DoQ.  Clients SHOULD NOT
+   attempt DoQ queries to a server that does not support DoQ for a
+   reasonable period (such as one hour per server).  DNS clients
+   following an out-of-band key-pinned usage profile [RFC7858] MAY be
+   more aggressive about retrying after DoQ connection failures.
+
+5.4.  Padding
+
+   Implementations MUST protect against the traffic analysis attacks
+   described in Section 7.5 by the judicious injection of padding.  This
+   could be done either by padding individual DNS messages using the
+   EDNS(0) Padding Option [RFC7830] or by padding QUIC packets (see
+   Section 19.1 of [RFC9000]).
+
+   In theory, padding at the QUIC packet level could result in better
+   performance for the equivalent protection, because the amount of
+   padding can take into account non-DNS frames such as acknowledgements
+   or flow control updates, and also because QUIC packets can carry
+   multiple DNS messages.  However, applications can only control the
+   amount of padding in QUIC packets if the implementation of QUIC
+   exposes adequate APIs.  This leads to the following recommendations:
+
+   *  If the implementation of QUIC exposes APIs to set a padding
+      policy, DoQ SHOULD use that API to align the packet length to a
+      small set of fixed sizes.
+
+   *  If padding at the QUIC packet level is not available or not used,
+      DoQ MUST ensure that all DNS queries and responses are padded to a
+      small set of fixed sizes, using the EDNS(0) padding extension as
+      specified in [RFC7830].
+
+   Implementations might choose not to use a QUIC API for padding if it
+   is significantly simpler to reuse existing DNS message padding logic
+   that is applied to other encrypted transports.
+
+   In the absence of a standard policy for padding sizes,
+   implementations SHOULD follow the recommendations of the Experimental
+   status "Padding Policies for Extension Mechanisms for DNS (EDNS(0))"
+   [RFC8467].  While Experimental, these recommendations are referenced
+   because they are implemented and deployed for DoT and provide a way
+   for implementations to be fully compliant with this specification.
+
+5.5.1.  Connection Reuse
+
+   Historic implementations of DNS clients are known to open and close
+   TCP connections for each DNS query.  To amortize connection setup
+   costs, both clients and servers SHOULD support connection reuse by
+   sending multiple queries and responses over a single persistent QUIC
+   connection.
+
+   In order to achieve performance on par with UDP, DNS clients SHOULD
+   send their queries concurrently over the QUIC streams on a QUIC
+   connection.  That is, when a DNS client sends multiple queries to a
+   server over a QUIC connection, it SHOULD NOT wait for an outstanding
+   reply before sending the next query.
+
+5.5.3.  Using 0-RTT and Session Resumption
+
+   Using 0-RTT for DoQ has many compelling advantages.  Clients can
+   establish connections and send queries without incurring a connection
+   delay.  Servers can thus negotiate low values of the connection
+   timers, which reduces the total number of connections that they need
+   to manage.  They can do that because the clients that use 0-RTT will
+   not incur latency penalties if new connections are required for a
+   query.
+
+   Session resumption and 0-RTT data transmission create privacy risks
+   detailed in Sections 7.1 and 7.2.  The following recommendations are
+   meant to reduce the privacy risks while enjoying the performance
+   benefits of 0-RTT data, subject to the restrictions specified in
+   Section 4.5.
+
+   Clients SHOULD use resumption tickets only once, as specified in
+   Appendix C.4 of [RFC8446].  By default, clients SHOULD NOT use
+   session resumption if the client's connectivity has changed.
+
+   Clients could receive address validation tokens from the server using
+   the NEW_TOKEN mechanism; see Section 8 of [RFC9000].  The associated
+   tracking risks are mentioned in Section 7.3.  Clients SHOULD only use
+   the address validation tokens when they are also using session
+   resumption thus avoiding additional tracking risks.
+
+   Servers SHOULD issue session resumption tickets with a sufficiently
+   long lifetime (e.g., 6 hours), so that clients are not tempted to
+   either keep the connection alive or frequently poll the server to
+   renew session resumption tickets.  Servers SHOULD implement the anti-
+   replay mechanisms specified in Section 8 of [RFC8446].
+
+8.1.  Registration of a DoQ Identification String
+
+   This document creates a new registration for the identification of
+   DoQ in the "TLS Application-Layer Protocol Negotiation (ALPN)
+   Protocol IDs" registry [RFC7301].
+
+   The "doq" string identifies DoQ:
+
+   Protocol:  DoQ
+
+   Identification Sequence:  0x64 0x6F 0x71 ("doq")
+
+   Specification:  This document
+
+8.2.  Reservation of a Dedicated Port
+
+   For both TCP and UDP, port 853 is currently reserved for "DNS query-
+   response protocol run over TLS/DTLS" [RFC7858].
+
+   However, the specification for DNS over DTLS (DoD) [RFC8094] is
+   experimental, limited to stub to resolver, and no implementations or
+   deployments currently exist to the authors' knowledge (even though
+   several years have passed since the specification was published).
+
+   This specification additionally reserves the use of UDP port 853 for
+   DoQ.  QUIC version 1 was designed to be able to coexist with other
+   protocols on the same port, including DTLS; see Section 17.2 of
+   [RFC9000].  This means that deployments that serve DoD and DoQ (QUIC
+   version 1) on the same port will be able to demultiplex the two due
+   to the second most significant bit in each UDP payload.  Such
+   deployments ought to check the signatures of future versions or
+   extensions (e.g., [GREASING-QUIC]) of QUIC and DTLS before deploying
+   them to serve DNS on the same port.
+
+   IANA has updated the following value in the "Service Name and
+   Transport Protocol Port Number Registry" in the System range.  The
+   registry for that range requires IETF Review or IESG Approval
+   [RFC6335].
+
+   Service Name:  domain-s
+
+   Port Number:  853
+
+   Transport Protocol(s):  UDP
+
+   Assignee:  IESG
+
+   Contact:  IETF Chair
+
+   Description:  DNS query-response protocol run over DTLS or QUIC
+
+   Reference:  [RFC7858][RFC8094] This document
+
+   Additionally, IANA has updated the Description field for the
+   corresponding TCP port 853 allocation to be "DNS query-response
+   protocol run over TLS" and removed [RFC8094] from the TCP
+   allocation's Reference field for consistency and clarity.
+

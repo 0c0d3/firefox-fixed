@@ -1,0 +1,22 @@
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +https @dns.adguard-dns.com example.com A
+; (4 servers found)
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 55720
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 0
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		83	IN	A	172.66.147.243
+example.com.		83	IN	A	104.20.23.154
+
+;; Query time: 65 msec
+;; SERVER: 94.140.15.15#443(dns.adguard-dns.com) (HTTPS)
+;; WHEN: Sun Dec 13 14:26:53 -03 2026
+;; MSG SIZE  rcvd: 72
+

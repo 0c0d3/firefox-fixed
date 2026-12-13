@@ -1,0 +1,34 @@
+=== patch --dry-run -p1 on a fresh copy of the 164.0a1 originals ===
+checking file modules/libpref/init/StaticPrefList.yaml
+checking file netwerk/dns/DoQFraming.cpp
+checking file netwerk/dns/DoQFraming.h
+checking file netwerk/dns/DoQTransaction.cpp
+checking file netwerk/dns/DoQTransaction.h
+checking file netwerk/dns/moz.build
+checking file netwerk/dns/TRR.cpp
+checking file netwerk/dns/TRR.h
+checking file netwerk/dns/TRRServiceBase.cpp
+checking file netwerk/dns/TRRServiceBase.h
+checking file netwerk/dns/TRRService.cpp
+checking file netwerk/socket/neqo_glue/cbindgen.toml
+checking file netwerk/socket/neqo_glue/moz.build
+checking file netwerk/socket/neqo_glue/NeqoDoQConn.h
+checking file netwerk/socket/neqo_glue/src/doq.rs
+checking file netwerk/socket/neqo_glue/src/lib.rs
+checking file netwerk/test/gtest/moz.build
+checking file netwerk/test/gtest/TestDoQFraming.cpp
+dry-run exit=0
+
+=== applying for real and comparing with the modified tree ===
+apply exit=0
+
+=== diff -r apply-check b (empty means the patch reproduces the draft exactly) ===
+IDENTICAL
+
+=== g++ -fsyntax-only attempt (documented to fail without a Firefox build) ===
+In file included from b/netwerk/dns/DoQTransaction.h:8,
+                 from b/netwerk/dns/DoQTransaction.cpp:5:
+/tmp/opencode/firefox-src/firefox-main/netwerk/dns/DNS.h:8:10: fatal error: mozilla/MemoryReporting.h: No existe el archivo o el directorio
+    8 | #include "mozilla/MemoryReporting.h"
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+g++ exit=1

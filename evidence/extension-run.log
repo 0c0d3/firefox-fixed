@@ -1,0 +1,57 @@
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/program.js][info] Version:
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/program.js][debug] Discovering config files. Set --no-config-discovery to disable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "~/.web-ext-config.mjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "~/.web-ext-config.cjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "~/.web-ext-config.js" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/package.json" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/web-ext-config.mjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/web-ext-config.cjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/web-ext-config.js" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/.web-ext-config.mjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/.web-ext-config.cjs" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/config.js][debug] Discovered config "/tmp/opencode/firefox-ev/.web-ext-config.js" does not exist or is not readable
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/cmd/run.js][info] Running web extension from $REPO/extension
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/util/manifest.js][debug] Validating manifest at $REPO/extension/manifest.json
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/extension-runners/firefox-desktop.js][debug] Using Firefox profile from /tmp/opencode/firefox-ev/profile-webext4
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Using profile directory "/tmp/opencode/firefox-ev/profile-webext4"
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Running Firefox with profile at /tmp/opencode/firefox-ev/profile-webext4
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Executing Firefox binary: /usr/bin/firefox
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox args: -start-debugger-server 35077 -foreground -no-remote -profile /tmp/opencode/firefox-ev/profile-webext4 --marionette
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][info] Use --verbose or --devtools to see logging
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to the remote Firefox debugger
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stderr: *** You are running in headless mode.
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (0); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (1); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (2); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (3); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (4); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (5); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (6); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: 1797172034753	Marionette	INFO	Marionette enabled
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (7); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (8); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (9); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (10); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: Started devtools server on 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Retrying Firefox (11); connection error: Error: connect ECONNREFUSED 127.0.0.1:35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connecting to Firefox on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: 1797172035340	Marionette	INFO	Listening on port 2829
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] Connected to the remote Firefox debugger on port 35077
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: [GFX1-]: RenderCompositorSWGL failed mapping default framebuffer, no dt
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: console.log: "[ff-ev] background ready"
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][debug] installTemporaryAddon: {"addon":{"id":"ff-ev-proto@example.invalid","actor":false},"from":"server1.conn0.addonsActor2"}
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/remote.js][info] Installed $REPO/extension as a temporary add-on
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/cmd/run.js][info] Automatic extension reloading has been disabled
+[/tmp/opencode/firefox-ev/tools/node_modules/web-ext/lib/firefox/index.js][debug] Firefox stdout: console.log: "[ff-ev] {\"url\":\"https://example.com/\",\"capturedAt\":1797172059698,\"state\":\"secure\",\"isExtendedValidation\":false,\"isUntrusted\":null,\"isDomainMismatch\":null,\"isNotValidAtThisTime\":null,\"protocolVersion\":\"TLSv1.3\",\"cipherSuite\":\"TLS_AES_128_GCM_SHA256\",\"errorMessage\":null,\"chainLength\":4,\"certificate\":{\"subject\":\"CN=example.com\",\"issuer\":\"CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US\",\"organization\":null,\"issuerOrganization\":\"SSL Corporation\",\"validity\":{\"start\":1795564114000,\"end\":1803340388000},\"fingerprintSha256\":\"56:98:69:96:43:6E:5E:FD:8E:93:55:47:9C:92:C9:7A:C3:A5:C1:D2:56:99:78:32:39:67:4C:B4:4D:0C:52:20\",\"serialNumber\":\"77:28:85:10:DF:7E:2B:1D:5B:1E:BC:34:9A:11:DB:61\"}}"

@@ -1,0 +1,72 @@
+--- /tmp/opencode/firefox-ev/orig-files/browser-siteIdentity.js	2026-12-13 11:28:29.466719738 -0300
++++ /tmp/opencode/firefox-ev/omni-browser/chrome/browser/content/browser/browser-siteIdentity.js	2026-12-13 11:23:29.637504929 -0300
+@@ -887,6 +887,39 @@
+           [this.getIdentityData().caOrg]
+         );
+       }
++
++      // FF-EV fork-lite: show the certificate signer in the identity block.
++      // This is presentation only: it does not claim EV.
++      let iData = this.getIdentityData();
++      let signer = iData.subjectOrg;
++      if (signer) {
++        icon_label = signer;
++        if (iData.caOrg && iData.caOrg !== signer) {
++          icon_label += " \u00b7 CA: " + iData.caOrg;
++        }
++      } else if (iData.caOrg) {
++        // No organization in the subject (typical DV certificate): name the
++        // issuing CA explicitly so it is not mistaken for the site owner.
++        icon_label = "CA: " + iData.caOrg;
++      }
++      if (icon_label) {
++        this._identityBox.classList.add("ffEvSigner");
++        tooltip =
++          "Sujeto: " +
++          (iData.cert.subjectName || "?") +
++          "\nEmisor: " +
++          (iData.cert.issuerName || "?");
++        console.log(
++          "[ff-ev-lite] subject=" +
++            iData.cert.subjectName +
++            " | issuer=" +
++            iData.cert.issuerName +
++            " | O=" +
++            iData.subjectOrg +
++            " | CA=" +
++            iData.caOrg
++        );
++      }
+     } else if (this._isBrokenConnection) {
+       // This is a secure connection, but something is wrong.
+       this._identityBox.className = "unknownIdentity";
+--- /tmp/opencode/firefox-ev/orig-files/identity-block.css	2026-12-13 11:29:07.176494253 -0300
++++ /tmp/opencode/firefox-ev/omni-browser/chrome/browser/skin/classic/browser/identity-block/identity-block.css	2026-12-13 11:19:06.606054276 -0300
+@@ -909,3 +909,27 @@
+     opacity: 0;
+   }
+ }
++
++/* FF-EV fork-lite: dark-blue certificate signer indicator.
++   Presentation only; it does not claim an EV validation. */
++#identity-box.ffEvSigner {
++  > #identity-icon-box {
++    background-color: #0a2540;
++    border-radius: 6px;
++  }
++
++  #identity-icon-label {
++    color: #ffffff;
++    max-width: 32ch;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++    padding-inline: 6px;
++  }
++
++  #identity-icon {
++    color: #ffffff;
++    fill: #ffffff;
++    fill-opacity: 1;
++  }
++}

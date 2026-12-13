@@ -1,0 +1,198 @@
+
+===== 1. DoQ mentions in netwerk (tests excluded) =====
+netwerk/socket/nsISocketProvider.idl:140:     * transport such as DoH, DoQ or similar. Currently this field is
+
+===== 2. TRR request lifecycle (netwerk/dns/TRR.cpp) =====
+134:TRR::Run() {
+215:nsresult TRR::SendHTTPRequest() {
+233:  LOG(("TRR::SendHTTPRequest resolve %s type %u\n", mHost.get(), mType));
+275:    LOG(("TRR::SendHTTPRequest GET dns=%s\n", body.get()));
+361:        LOG(("TRR::SendHTTPRequest use conn info:%s\n",
+398:  rv = httpChannel->AsyncOpen(this);
+592:nsresult TRR::ReturnData(nsIChannel* aChannel) {
+702:nsresult TRR::FollowCname(nsIChannel* aChannel) {
+713:    LOG(("TRR::On200Response CNAME %s => %s (%u)\n", mHost.get(), mCname.get(),
+725:      LOG(("TRR::FollowCname DohDecode %x\n", (int)rv));
+748:    LOG(("TRR::FollowCname not sending another request as RA flag is set."));
+754:    LOG(("TRR::On200Response CNAME loop, eject!\n"));
+758:  LOG(("TRR::On200Response CNAME %s => %s (%u)\n", mHost.get(), mCname.get(),
+775:nsresult TRR::On200Response(nsIChannel* aChannel) {
+798:        LOG(("TRR::On200Response synthesizing AliasMode record for %s\n",
+813:    LOG(("TRR::On200Response DohDecode %x\n", (int)rv));
+834:  LOG(("TRR::On200Response trying CNAME %s", mCname.get()));
+895:TRR::OnStopRequest(nsIRequest* aRequest, nsresult aStatusCode) {
+963:TRR::OnDataAvailable(nsIRequest* aRequest, nsIInputStream* aInputStream,
+975:    LOG(("TRR::OnDataAvailable:%d fail\n", __LINE__));
+982:void TRR::Cancel(nsresult aStatus) {
+987:        "TRR::Cancel",
+
+===== 3. DNS message ID is already 0 (RFC 9250 s4.2.1) =====
+nsresult DNSPacket::EncodeRequest(nsCString& aBody, const nsACString& aHost,
+                                  uint16_t aType, bool aDisableECS) {
+  aBody.Truncate();
+  // Header
+  aBody += '\0';
+  aBody += '\0';  // 16 bit id
+  aBody += 0x01;  // |QR|   Opcode  |AA|TC|RD| Set the RD bit
+  aBody += '\0';  // |RA|   Z    |   RCODE   |
+  aBody += '\0';
+  aBody += 1;  // QDCOUNT (number of entries in the question section)
+
+===== 4. DNSPacket has no 2-octet length framing and a 3200-byte cap (RFC 9250 s4.2/s4.6) =====
+netwerk/dns/DNSPacket.h:44:  static const unsigned int MAX_SIZE = 3200;
+netwerk/dns/DNSPacket.h:79:  nsresult FillBuffer(std::function<int(unsigned char response[MAX_SIZE])>&&);
+netwerk/dns/DNSPacket.h:109:  unsigned char mResponse[MAX_SIZE]{};
+netwerk/dns/DNSPacket.cpp:46:    std::function<int(unsigned char response[MAX_SIZE])>&& aPredicate) {
+netwerk/dns/DNSPacket.cpp:55:  if (static_cast<uint32_t>(response_length) > MAX_SIZE) {
+netwerk/dns/DNSPacket.cpp:56:    LOG(("FillBuffer response len %d > MAX_SIZE %u", response_length,
+netwerk/dns/DNSPacket.cpp:57:         MAX_SIZE));
+netwerk/dns/DNSPacket.cpp:343:  if (aCount > MAX_SIZE - mBodySize) {
+nsresult DNSPacket::OnDataAvailable(nsIRequest* aRequest,
+                                    nsIInputStream* aInputStream,
+                                    uint64_t aOffset, const uint32_t aCount) {
+  if (aCount > MAX_SIZE - mBodySize) {
+    LOG(("DNSPacket::OnDataAvailable:%d fail\n", __LINE__));
+    return NS_ERROR_FAILURE;
+  }
+  uint32_t count;
+  nsresult rv =
+      aInputStream->Read((char*)mResponse + mBodySize, aCount, &count);
+  if (NS_FAILED(rv)) {
+    return rv;
+  }
+  mBodySize += count;
+  return NS_OK;
+}
+
+===== 5. TRR prefs already in StaticPrefList.yaml =====
+16776:- name: network.trr.mode
+16782:- name: network.trr.default_provider_uri
+16788:- name: network.trr.retry_on_recoverable_errors
+16794:- name: network.trr.strict_native_fallback
+16800:- name: network.trr.strict_native_fallback_allow_timeouts
+16806:- name: network.trr.strict_fallback_request_timeout_ms
+16815:- name: network.trr.temp_blocklist
+16822:- name: network.trr.temp_blocklist_duration_sec
+16828:- name: network.trr.request_timeout_ms
+16834:- name: network.trr.request_timeout_mode_trronly_ms
+16842:- name: network.trr.ping_timeout
+16851:- name: network.trr.http3_stall_detection.enabled
+16857:- name: network.trr.confirmation_timeout_ms
+16863:- name: network.trr.send_accept-language_headers
+16869:- name: network.trr.send_empty_accept-encoding_headers
+16875:- name: network.trr.send_user-agent_headers
+16883:- name: network.trr.wait-for-confirmation
+16892:- name: network.trr.attempt-when-retrying-confirmation
+16902:- name: network.trr.start-confirmation-in-failed-state
+16924:- name: network.trr.useGET
+16930:- name: network.trr.allow-rfc1918
+16937:- name: network.trr.split_horizon_mitigations
+16946:- name: network.trr.exclude_dns_suffix_in_mode_trronly
+16952:- name: network.trr.disable-ECS
+16959:- name: network.trr.clear-cache-on-pref-change
+16965:- name: network.trr.max-fails
+16973:- name: network.trr.retry-timeout-ms
+16978:- name: network.trr.max-retry-timeout-ms
+16984:- name: network.trr.fallback-on-zero-response
+16992:- name: network.trr.exclude-etc-hosts
+16998:- name: network.trr.padding
+17006:- name: network.trr.padding.length
+17013:- name: network.trr.skip-check-for-blocked-host
+17019:- name: network.trr.async_connInfo
+17027:- name: network.trr.hard_fail_on_extended_error
+17033:- name: network.trr_ui.skip_reason_learn_more_url
+17039:- name: network.trr.use_ohttp
+17045:- name: network.trr.ohttp.relay_uri
+17051:- name: network.trr.ohttp.config_uri
+17057:- name: network.trr.ohttp.uri
+17065:- name: network.trr.fast_pto_for_http3_conn
+17076:- name: network.trr.parse_on_socket_thread
+17083:- name: network.trr.preserve_on_background
+17090:- name: network.trr.high_priority_events
+17099:- name: network.trr.preconnect_on_foreground
+17105:- name: network.trr.preconnect_allow_rfc1918
+17710:- name: network.trr.force_http3_first
+17716:- name: network.trr.allow_default_http3_first
+17842:- name: network.trr.add_additional_records
+17850:- name: network.trr.ddr.enabled
+17859:- name: network.trr.ddr.use_resolver
+--- count: 51
+
+===== 6. TRR URI must be https today (TRRServiceBase::ProcessURITemplate) =====
+void TRRServiceBase::ProcessURITemplate(nsACString& aURI) {
+  // URI Template, RFC 6570.
+  if (aURI.IsEmpty()) {
+    return;
+  }
+  nsAutoCString scheme;
+  nsCOMPtr<nsIIOService> ios(do_GetIOService());
+  if (ios) {
+    ios->ExtractScheme(aURI, scheme);
+  }
+  if (!scheme.Equals("https")) {
+    LOG(("TRRService TRR URI %s is not https. Not used.\n",
+         PromiseFlatCString(aURI).get()));
+    aURI.Truncate();
+    return;
+  }
+
+===== 7. neqo is vendored (raw QUIC transport available) =====
+15:name = "neqo-transport"
+16:version = "0.37.0"
+45:name = "transfer_walltime"
+52:name = "transfer_simulated"
+neqo-bin
+neqo-common
+neqo-http3
+neqo-qpack
+neqo-transport
+neqo-udp
+
+===== 8. neqo_glue only accepts ALPN h3 (no doq) =====
+        let origin_conv = str::from_utf8(origin).map_err(|_| NS_ERROR_INVALID_ARG)?;
+
+        let alpn_conv = str::from_utf8(alpn).map_err(|_| NS_ERROR_INVALID_ARG)?;
+
+        let local: SocketAddr = netaddr_to_socket_addr(local_addr)?;
+
+        let remote: SocketAddr = netaddr_to_socket_addr(remote_addr)?;
+
+        let quic_version = match alpn_conv {
+            "h3" => Version::Version1,
+            _ => return Err(NS_ERROR_INVALID_ARG),
+        };
+
+        let version_list = if version_negotiation {
+
+===== 9. HTTP/3 drives neqo over an nsIUDPSocket (model for a DoQ driver) =====
+netwerk/protocol/http/Http3Session.cpp:175:    rv = NeqoHttp3Conn::InitUseNSPRForIO(
+netwerk/protocol/http/Http3Session.cpp:185:    rv = NeqoHttp3Conn::Init(
+netwerk/protocol/http/Http3Session.cpp:547:      // RecvWithAddr actually does not return an error.
+netwerk/protocol/http/Http3Session.cpp:548:      nsresult rv = socket->RecvWithAddr(&addr, data);
+netwerk/protocol/http/Http3Session.cpp:1346:              self->mSocket->SendWithAddress(&addr, aData, aLength, &written);
+netwerk/protocol/http/HttpConnectionUDP.cpp:398:  // Call SyncListen at the end of this function. This call will actually
+netwerk/protocol/http/HttpConnectionUDP.cpp:400:  rv = mSocket->SyncListen(this);
+netwerk/protocol/http/HttpConnectionUDP.cpp:1252:  NS_INTERFACE_MAP_ENTRY(nsIUDPSocketSyncListener)
+
+===== 10. nsIDNSService ResolverMode (TRR modes) =====
+48:    cenum ResolverMode : 32 { // 32 bits to allow this to be stored in an Atomic
+49-        MODE_NATIVEONLY = 0,  // TRR OFF (by default)
+50-        MODE_RESERVED1 = 1,   // Reserved value. Used to be parallel resolve.
+51-        MODE_TRRFIRST = 2,    // fallback to native on TRR failure
+52-        MODE_TRRONLY = 3,     // don't even fallback
+53-        MODE_RESERVED4 = 4,   // Reserved value. Used to be race TRR with native.
+54-        MODE_TRROFF = 5       // identical to MODE_NATIVEONLY but explicitly selected
+55-    };
+56-
+57-    cenum DNSFlags : 32 {
+58-        RESOLVE_DEFAULT_FLAGS = 0,
+
+===== 11. USED_PRIVATE_DNS already anticipates DoQ =====
+137-
+138-    /**
+139-     * If set, indicates that the connection used a privacy-preserving DNS
+140-     * transport such as DoH, DoQ or similar. Currently this field is
+141-     * set only when DoH is used via the TRR.
+142-     */
+143:    const unsigned long USED_PRIVATE_DNS = (1 << 12);
+144-};
