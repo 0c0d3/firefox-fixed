@@ -178,8 +178,18 @@ Verificación por inyección en `omni.ja` (mapeo leído del ZIP, repack con
 | example.com | `0` | `false` | `verifiedDomain` | vacío/colapsado | transparente |
 
 La corrida 1 también dio EV en Bank of America, Chase, Wells Fargo y DigiCert,
-todos con fondo azul y `errors: []`. Capturas reales 1366×768:
-`ev-source-paypal.png` y `ev-source-normal.png`.
+todos con fondo azul y `errors: []`.
+
+**Ajuste de layout:** la captura anterior no mostraba el chip porque
+`browser.urlbar.trustPanel.featureGate=true` (default) oculta
+`#identity-icon-box` con `display:none`; el azul se calculaba pero no se
+pintaba. El parche final fuerza `display:flex` solo en `.ffEvSigner`, muestra
+la etiqueta blanca (104×23) y oculta el trust icon solo en EV. Verificación
+final empaquetada: PayPal `#identity-icon-box` 128×24 `rgb(10, 37, 64)`, 2437
+px azules y 95 blancos en la captura recortada; example.com `display:none`,
+0×0, trust icon 24×24 y **0 px** azules. Capturas recortadas:
+`ev-final-paypal-urlbar.png`, `ev-final-paypal-identity.png`,
+`ev-final-normal-urlbar.png`.
 
 ## 6. Lo que NO se logró y por qué
 
@@ -313,6 +323,13 @@ python3 "$REPO/evidence/ev_source_probe.py" 2828 /tmp/ev-shot
 | `ev-source-multi-sites.log` | Corrida 1: PayPal, Bank of America, Chase, Wells Fargo y DigiCert con EV y fondo azul. |
 | `ev_source_probe.py` | Probe Marionette usado para la verificación de la fuente parcheada. |
 | `ev-source-paypal.png`, `ev-source-normal.png` | Capturas reales chrome 1366×768: EV con azul vs sitio normal sin azul. |
+| `ev-layout-diagnosis.log` | Diagnóstico del layout: `#identity-icon-box` `display:none` por el trust-panel gate, y prueba en vivo del override. |
+| `ev_layout_probe.py` | Probe que midió el estado actual, aplicó el CSS candidato en vivo y capturó elementos. |
+| `ev-layout-candidate-identity.png`, `ev-layout-candidate-urlbar.png` | Capturas del CSS candidato aplicado en runtime (antes de fijarlo en la fuente). |
+| `ev-final-marionette.log` | Verificación final con el parche empaquetado: PayPal EV vs example.com. |
+| `ev_final_probe.py` | Probe final (mediciones + capturas por elemento). |
+| `ev-final-paypal-identity.png`, `ev-final-paypal-urlbar.png`, `ev-final-normal-urlbar.png` | Capturas recortadas reales: chip EV, barra EV y barra no-EV. |
+| `png_analyze.py`, `png-pixel-analysis.log` | Análisis de píxeles: 2437 px `#0a2540` en EV, **0** en no-EV. |
 | `SHA256SUMS` | Hashes de la evidencia, de la extensión y de los `omni.ja` parcheados. |
 
 No hay GIF ni capturas simuladas.

@@ -485,12 +485,26 @@ Resultados (`evidence/ev-source-marionette.log`,
 | PayPal | `1048576` (bitmask, truthy) | `true` | `verifiedDomain ffEvSigner` | “PayPal, Inc.” | `rgb(10, 37, 64)` = `#0a2540` |
 | example.com | `0` | `false` | `verifiedDomain` | vacío, colapsado | transparente |
 
-La primera corrida además dio EV en Bank of America, Chase, Wells Fargo y
-DigiCert, todos con el mismo fondo azul y `errors: []`. `_isEV` devuelve el
-bitmask `0x100000` (`STATE_IDENTITY_EV_TOPLEVEL`), no un booleano: es truthy.
+**Hallazgo de layout (iteración posterior):** la captura de ventana completa no
+mostraba el chip porque `browser.urlbar.trustPanel.featureGate` es `true` por
+defecto y la regla `@media -moz-pref(...)` de `identity-block.css` oculta
+`#identity-icon-box` (`display:none`, 0×0). El fondo `#0a2540` se calculaba
+pero no se pintaba: la PNG no tenía ni un píxel azul. El parche final:
 
-Capturas reales (1366×768, WebDriver): `evidence/ev-source-paypal.png` y
-`evidence/ev-source-normal.png`.
+- fuerza `display:flex` solo con
+  `#identity-box.ffEvSigner[pageproxystate="valid"] > #identity-icon-box`;
+- hace visible `#identity-icon-label` (blanco, `max-width:26ch`, ellipsis);
+- oculta `#trust-icon-container` solo en EV para no duplicar el candado.
+
+Verificación final con el parche empaquetado (PayPal EV):
+`#identity-icon-box` 128×24, `rgb(10, 37, 64)`, etiqueta 104×23 blanca, trust
+icon `display:none`; la captura recortada tiene 2437 px `#0a2540` y 95 px
+blancos. example.com: `display:none`, 0×0, candado normal 24×24 y **0 px**
+azules.
+
+Capturas reales recortadas (WebDriver, por elemento):
+`evidence/ev-final-paypal-urlbar.png`, `ev-final-paypal-identity.png`,
+`ev-final-normal-urlbar.png`.
 
 ### 11.5 Límites honestos
 

@@ -19,10 +19,16 @@ This project re-implements that display in **dark blue (`#0a2540`)**, showing th
 
 ## Screenshots (all real, from the sandbox)
 
-- `evidence/ev-source-paypal.png` - patched identity box on PayPal: **"PayPal, Inc." in `#0a2540`**.
-- `evidence/ev-source-normal.png` - example.com: no EV, no blue.
+- `evidence/ev-final-paypal-urlbar.png` - address bar on PayPal (EV): blue `#0a2540` lock + **"PayPal, Inc."** (element capture, 876x32).
+- `evidence/ev-final-paypal-identity.png` - EV signer chip close-up (130x24).
+- `evidence/ev-final-normal-urlbar.png` - example.com (no EV): no blue, no label.
 - `evidence/popup-ev-true.png` / `popup-ev-false.png` / `popup-ev-unknown.png` - extension popup in each state.
 - `evidence/fork-lite-chrome.png` - fork-lite chrome screenshot (Firefox 162 sandbox).
+
+Note: `evidence/ev-source-paypal.png` is an earlier full-window capture that did **not**
+show the chip. With `browser.urlbar.trustPanel.featureGate=true` (default in 162),
+`#identity-icon-box` is `display:none`, so the computed blue was never painted. The
+final patch forces it visible **only** for EV; see `docs/FORK-PLAN.md` §11.4.
 
 ## Verified results
 
@@ -31,6 +37,8 @@ This project re-implements that display in **dark blue (`#0a2540`)**, showing th
 | PayPal (EV) | `_isEV` truthy, class `verifiedDomain ffEvSigner`, label "PayPal, Inc.", background `rgb(10, 37, 64)` = `#0a2540` |
 | example.com (no EV) | `_isEV` 0, class `verifiedDomain`, no label, transparent background |
 | Other EV sites observed | Bank of America, Chase, Wells Fargo, DigiCert - same dark blue, `errors: []` |
+| EV layout, packaged patch | `#identity-icon-box` `display:flex`, 128x24, `rgb(10,37,64)`; label `display:block`, 104x23, white; trust icon hidden; 2437 blue px in the cropped PNG |
+| No-EV layout | `#identity-icon-box` `display:none`, 0x0; trust icon 24x24; label collapsed; **0 blue px** |
 | Extension popup | `ev=1` -> `rgb(10,37,64)`; `ev=false/unknown` -> `rgb(51,56,63)`, no blue anywhere |
 
 ## Protocols: DoH, ODoH, QUIC/H3 and DoQ

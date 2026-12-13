@@ -1,0 +1,9 @@
+ev-final-ev-paypal-identity.png: 130x24 channels=4
+  #0a2540: 2437 px, bbox x=3..129 y=0..23
+  #ffffff: 95 px, bbox x=9..116 y=7..19
+ev-final-ev-paypal-urlbar.png: 876x32 channels=4
+  #0a2540: 2449 px, bbox x=31..158 y=4..27
+  #ffffff: 101 px, bbox x=12..144 y=10..23
+ev-final-normal-example-urlbar.png: 876x32 channels=4
+  #0a2540: 0 px
+  #ffffff: 6 px, bbox x=12..15 y=10..22

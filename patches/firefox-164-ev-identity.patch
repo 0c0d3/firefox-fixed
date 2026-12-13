@@ -34,31 +34,42 @@
        this._identityBox.className = "unknownIdentity";
 --- a/browser/themes/shared/identity-block/identity-block.css
 +++ b/browser/themes/shared/identity-block/identity-block.css
-@@ -905,3 +905,27 @@
+@@ -905,3 +905,38 @@
      opacity: 0;
    }
  }
 +
 +/* FF-EV: EV-only signer indicator. The ffEvSigner class is added only when
 +   gIdentityHandler._isEV is true, so non-EV connections keep the current UI. */
-+#identity-box.ffEvSigner {
-+  > #identity-icon-box {
-+    background-color: #0a2540;
-+    border-radius: 6px;
-+  }
++#identity-box.ffEvSigner[pageproxystate="valid"] > #identity-icon-box {
++  /* The trust-panel gate normally hides the legacy identity icon box.
++     EV brings it back so the signer can be shown next to the lock. The
++     [pageproxystate] selector matches the gate rule's specificity and this
++     block comes later in the file. */
++  display: flex;
++  align-items: center;
++  background-color: #0a2540;
++  border-radius: 6px;
++  color: #ffffff;
++}
 +
-+  #identity-icon-label {
-+    color: #ffffff;
-+    max-width: 32ch;
-+    overflow: hidden;
-+    text-overflow: ellipsis;
-+    white-space: nowrap;
-+    padding-inline: 6px;
-+  }
++#identity-box.ffEvSigner #identity-icon-label {
++  display: block;
++  color: #ffffff;
++  max-width: 26ch;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  padding-inline: 6px 8px;
++}
 +
-+  #identity-icon {
-+    color: #ffffff;
-+    fill: #ffffff;
-+    fill-opacity: 1;
-+  }
++#identity-box.ffEvSigner #identity-icon {
++  color: #ffffff;
++  fill: #ffffff;
++  fill-opacity: 1;
++}
++
++/* Do not show two locks: on EV pages the signer chip replaces the trust icon. */
++.urlbar-input-container:has(#identity-box.ffEvSigner) > #trust-icon-container {
++  display: none;
 +}
