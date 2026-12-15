@@ -170,6 +170,14 @@ function render(record) {
   content.replaceChildren(card);
 }
 
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   const tabs = await browser.tabs.query({
     active: true,
@@ -182,7 +190,10 @@ async function main() {
   const key = "tab-" + tab.id;
   const stored = await browser.storage.session.get(key);
   const record = stored[key];
-  if (!record) {
+  // The record may belong to a previous page of this tab (the background
+  // script only sees HTTPS responses). Do not show another site's
+  // certificate: require the record to match the tab's current origin.
+  if (!record || !tab.url || !sameOrigin(record.url, tab.url)) {
     empty.hidden = false;
     return;
   }
